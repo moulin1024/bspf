@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.21)
 project(curved_poisson3d_mfem_ceed LANGUAGES CXX)
+if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
+  set(CMAKE_CUDA_ARCHITECTURES 86)
+endif()
 find_package(MFEM 4.9 CONFIG REQUIRED)
 if(NOT MFEM_USE_CEED)
   message(FATAL_ERROR "MFEM must be built with MFEM_USE_CEED=ON")
@@ -21,17 +24,20 @@ if(MFEM_USE_CUDA)
   set_source_files_properties(solver.cpp PROPERTIES LANGUAGE CUDA)
   target_sources(mfem_poisson3d PRIVATE lor_qinterp.cu)
   target_compile_options(mfem_poisson3d PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:--expt-extended-lambda;--expt-relaxed-constexpr>)
-  set_target_properties(mfem_poisson3d PROPERTIES CUDA_ARCHITECTURES 86 CUDA_STANDARD 17)
+  set_target_properties(mfem_poisson3d PROPERTIES CUDA_ARCHITECTURES "${CMAKE_CUDA_ARCHITECTURES}" CUDA_STANDARD 17)
   target_link_libraries(mfem_poisson3d PRIVATE CUDA::cudart)
   set(BSPF_HYPRE_FP32_ROOT "" CACHE PATH "Private static FP32 HYPRE installation")
   if(BSPF_HYPRE_FP32_ROOT)
     find_package(MPI REQUIRED COMPONENTS CXX)
+    find_file(BSPF_HYPRE_FP32_LIBRARY NAMES libHYPRE.a
+      PATHS "${BSPF_HYPRE_FP32_ROOT}/lib" "${BSPF_HYPRE_FP32_ROOT}/lib64"
+      NO_DEFAULT_PATH REQUIRED)
     add_library(bspf_hypre_fp32 SHARED hypre_fp32_bridge.cu)
     target_include_directories(bspf_hypre_fp32 PRIVATE "${BSPF_HYPRE_FP32_ROOT}/include")
     target_link_libraries(bspf_hypre_fp32 PRIVATE
-      "${BSPF_HYPRE_FP32_ROOT}/lib/libHYPRE.a" MPI::MPI_CXX
+      "${BSPF_HYPRE_FP32_LIBRARY}" MPI::MPI_CXX
       CUDA::cudart CUDA::cusparse CUDA::curand CUDA::cublas CUDA::cublasLt CUDA::cusolver)
-    set_target_properties(bspf_hypre_fp32 PROPERTIES CUDA_ARCHITECTURES 86 CUDA_STANDARD 17)
+    set_target_properties(bspf_hypre_fp32 PROPERTIES CUDA_ARCHITECTURES "${CMAKE_CUDA_ARCHITECTURES}" CUDA_STANDARD 17)
     target_link_options(bspf_hypre_fp32 PRIVATE
       "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/hypre_fp32.exports" "-Wl,-Bsymbolic")
     target_compile_definitions(mfem_poisson3d PRIVATE BSPF_HYPRE_FP32)

@@ -11,13 +11,13 @@ from mesh import write_mesh
 def native(folder, export=False):
     env=os.environ.copy()
     sdk=os.environ.get('BSPF_HPC_SDK','/home/moulin/Workspace/nvidia/hpc_sdk/Linux_x86_64/26.5')
-    prefix='/tmp/bspf-nekrs-install'
+    prefix=os.environ.get('BSPF_NEKRS_PREFIX','/tmp/bspf-nekrs-install')
     env.update(NEKRS_HOME=prefix,NEKRS_JITC_NTHREADS='8',OMPI_CC='gcc',OMPI_CXX='g++',OMPI_FC='gfortran',
                OMPI_MCA_pml='ob1',OMPI_MCA_btl='self',
-               OCCA_CACHE_DIR='/tmp/bspf-nekrs-occa-cache',
-               NEKRS_CACHE_DIR='/tmp/bspf-nekrs-case-cache/'+folder.name,
+               OCCA_CACHE_DIR=os.environ.get('BSPF_NEKRS_OCCA_CACHE','/tmp/bspf-nekrs-occa-cache'),
+               NEKRS_CACHE_DIR=str(Path(os.environ.get('BSPF_NEKRS_CASE_CACHE','/tmp/bspf-nekrs-case-cache'))/folder.name),
                PATH=f'{prefix}/bin:{sdk}/comm_libs/mpi/bin:{sdk}/cuda/13.2/bin:'+env['PATH'],
-               LD_LIBRARY_PATH=f'{prefix}/lib:{prefix}/occa/lib:{sdk}/math_libs/lib64:{sdk}/cuda/13.2/lib64:{sdk}/comm_libs/13.2/hpcx/hpcx-2.50/ompi5/lib')
+               LD_LIBRARY_PATH=os.environ.get('BSPF_NATIVE_LIBRARY_PATH', f'{prefix}/lib:{prefix}/occa/lib:{sdk}/math_libs/lib64:{sdk}/cuda/13.2/lib64:{sdk}/comm_libs/13.2/hpcx/hpcx-2.50/ompi5/lib'))
     Path(env['NEKRS_CACHE_DIR']).mkdir(parents=True,exist_ok=True)
     Path(env['OCCA_CACHE_DIR']).mkdir(parents=True,exist_ok=True)
     if export:env['BSPF_EXPORT']='1'

@@ -8,6 +8,7 @@ void udfDirichlet(bcData *bc) {}
 #endif
 
 static std::vector<double> reference;
+static const bool vortex = std::getenv("BSPF_VORTEX_NEUMANN") != nullptr;
 static bool exported = false;
 static void save(const char *file, const std::vector<double>& v) {
   std::ofstream f(file, std::ios::binary); f.write((const char*)v.data(),v.size()*sizeof(double));
@@ -53,7 +54,7 @@ void UDF_ExecuteStep(double time,int tstep) {
   for(int i=0;i<n;++i) {
     bool boundary=false;
     for(int j=0;j<3;++j) boundary |= reference[3*i+j]<1e-12 || reference[3*i+j]>1-1e-12;
-    if(!boundary)freeIds.insert(gid[i]);
+    if(vortex || !boundary)freeIds.insert(gid[i]);
   }
   {std::ofstream f("mesh.json"); f<<"{\"elements\":"<<mesh->Nelements<<",\"p\":"<<mesh->N<<",\"local_nodes\":"<<n<<",\"unique_dofs\":"<<ids.size()<<",\"free_dofs\":"<<freeIds.size()<<"}\n";}
   if(std::getenv("BSPF_EXPORT"))return;
@@ -68,7 +69,8 @@ void UDF_ExecuteStep(double time,int tstep) {
   platform->linAlg->fill(n,1.,o_lambda);
   o_f.copyFrom(force);o_lift.copyFrom(lift);
   std::vector<int> bc(mesh->Nelements*mesh->Nfaces);
-  for(size_t i=0;i<bc.size();++i)bc[i]=mesh->EToB[i]>0?1:0;
+  for(size_t i=0;i<bc.size();++i)if(mesh->EToB[i]>0)
+    bc[i]=vortex ? ellipticBcType::NEUMANN : ellipticBcType::DIRICHLET;
   platform->device.finish();double start=MPI_Wtime();
   elliptic solver("elliptic poisson",mesh,n,bc,o_lambda,o_zero);
   platform->device.finish();double setup=MPI_Wtime()-start;
@@ -76,7 +78,7 @@ void UDF_ExecuteStep(double time,int tstep) {
   for(int rep=0;rep<4;++rep) {
     platform->device.finish();start=MPI_Wtime();
     o_rhs.copyFrom(o_f);o_x.copyFrom(o_lift);
-    platform->linAlg->axmyMany(n,1,n,0,1.,mesh->o_Jw,o_rhs);
+    if(!vortex) platform->linAlg->axmyMany(n,1,n,0,1.,mesh->o_Jw,o_rhs);
     platform->device.finish();double cgStart=MPI_Wtime();
     solver.solve(o_lambda,o_zero,o_rhs,o_x);
     platform->device.finish();double end=MPI_Wtime();

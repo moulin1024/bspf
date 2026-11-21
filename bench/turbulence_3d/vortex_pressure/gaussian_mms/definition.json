@@ -1,0 +1,9 @@
+{
+  "field": "gaussian_mms",
+  "q": 144,
+  "pressure_mean_before_centering": 0.18836394185108793,
+  "gaussian_multiplier": 0.4267076752905548,
+  "seed": 400,
+  "components": 400,
+  "coefficients": "../mixed_mms/field.npz"
+}

@@ -1,0 +1,27 @@
+{
+  "q": 144,
+  "gaussian_multiplier": 0.4267076752905548,
+  "pressure_mean_before_centering": 0.18827737371351358,
+  "quadrature_checks": [
+    {
+      "q": 96,
+      "gaussian_multiplier": 0.4267076801479887,
+      "pressure_mean_before_centering": 0.18827737586570567
+    },
+    {
+      "q": 144,
+      "gaussian_multiplier": 0.4267076752905548,
+      "pressure_mean_before_centering": 0.18827737371351358
+    }
+  ],
+  "wavevector": [
+    18.84955592153876,
+    -12.566370614359172,
+    25.132741228718345
+  ],
+  "phase": 0.37,
+  "seed": 400,
+  "components": 400,
+  "relative_laplacian_check": 3.936476689408544e-10,
+  "relative_gradient_check": 1.9051172534494937e-11
+}

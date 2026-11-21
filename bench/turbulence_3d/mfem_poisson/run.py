@@ -87,9 +87,11 @@ def audit(folder, sampler, e, q, polynomial=False):
 
 def native(args, folder, e,p,q,action):
     env=os.environ.copy()
+    if getattr(args,"refine_residual",False):
+        env["BSPF_MFEM_REFINE_RESIDUAL"]="1"
     base=os.environ.get('BSPF_HPC_SDK','/home/moulin/Workspace/nvidia/hpc_sdk/Linux_x86_64/26.5')
-    env['LD_LIBRARY_PATH']=f'/tmp/bspf-libceed/lib:{base}/math_libs/lib64:{base}/cuda/13.2/lib64:{base}/comm_libs/13.2/hpcx/hpcx-2.50/ompi5/lib'
-    command=[str(args.binary),str(e),str(p),str(q),action,'ceed-cuda:/gpu/cuda/gen',str(folder),str(p+4),'1',str(args.repeats)]
+    env['LD_LIBRARY_PATH']=os.environ.get('BSPF_NATIVE_LIBRARY_PATH', f'/tmp/bspf-libceed/lib:{base}/math_libs/lib64:{base}/cuda/13.2/lib64:{base}/comm_libs/13.2/hpcx/hpcx-2.50/ompi5/lib')
+    command=[str(args.binary),str(e),str(p),str(q),action,getattr(args,'device','ceed-cuda:/gpu/cuda/gen'),str(folder),str(p+4),'1',str(args.repeats)]
     if args.preconditioner!='jacobi': command.append(args.preconditioner)
     env['OMPI_MCA_pml']='ob1';env['OMPI_MCA_btl']='self'
     with (folder/f'{action}.log').open('w') as log:

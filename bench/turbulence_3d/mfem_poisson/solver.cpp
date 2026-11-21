@@ -237,19 +237,36 @@ int main(int argc, char **argv) { try {
   QuadratureSpace qs(mesh,ir); QuadratureFunction forcing(qs);
   std::copy_n(samples.at("forcing").v.data(),count,forcing.HostWrite());
   QuadratureFunctionCoefficient coefficient(forcing);
+  const bool vortex=samples.count("negative_acceleration");
+  std::unique_ptr<QuadratureFunction> convection;
+  std::unique_ptr<VectorQuadratureFunctionCoefficient> convection_coeff;
+  if(vortex) {
+    const auto &data=samples.at("negative_acceleration");
+    if(data.size()!=size_t(3)*count) throw std::runtime_error("Invalid acceleration samples");
+    convection=std::make_unique<QuadratureFunction>(qs,3);
+    std::copy(data.v.begin(),data.v.end(),convection->HostWrite());
+    convection_coeff=std::make_unique<VectorQuadratureFunctionCoefficient>(*convection);
+  }
   const bool fast_rhs = p+1<=DeviceDofQuadLimits::Get().MAX_D1D && q<=DeviceDofQuadLimits::Get().MAX_Q1D;
 #ifdef MFEM_USE_MPI
   ParLinearForm b(&fes);
 #else
   LinearForm b(&fes);
 #endif
-  if(fast_rhs) b.AddDomainIntegrator(new CachedGeometryDomainLFIntegrator(coefficient,ir,cached_det,forcing));
+  if(vortex) {
+    auto *gradient_load=new DomainLFGradIntegrator(*convection_coeff);
+    gradient_load->SetIntRule(&ir); b.AddDomainIntegrator(gradient_load);
+  } else if(fast_rhs) b.AddDomainIntegrator(new CachedGeometryDomainLFIntegrator(coefficient,ir,cached_det,forcing));
   else b.AddDomainIntegrator(new DomainLFIntegrator(coefficient,&ir));
-  b.UseFastAssembly(fast_rhs);
+  b.UseFastAssembly(!vortex && fast_rhs);
   Array<int> walls(mesh.bdr_attributes.Max()); walls=1;
   Array<int> ess; fes.GetEssentialTrueDofs(walls,ess);
   double load_check=-1.;
-  if(fast_rhs && mesh.GetNE()<=8) {
+  const bool supplied_neumann=samples.count("pressure_neumann_load");
+  if(supplied_neumann && samples.at("pressure_neumann_load").size()!=size_t(ndofs))
+    throw std::runtime_error("Invalid nodal Neumann load size");
+  if(vortex || supplied_neumann) {ess.SetSize(1);ess[0]=0;}
+  if(!vortex && fast_rhs && mesh.GetNE()<=8) {
     LinearForm host_load(&fes);host_load.UseFastAssembly(false);
     host_load.AddDomainIntegrator(new DomainLFIntegrator(coefficient,&ir));host_load.Assemble();
     b.Assemble();sync_device(gpu);
@@ -327,26 +344,43 @@ int main(int argc, char **argv) { try {
   double *initial=initial_boundary.HostWrite();std::fill(initial,initial+ndofs,0.);
   for(int i=0;i<ess.Size();++i) initial[ess[i]]=samples.at("boundary").v[ess[i]];
   initial_boundary.Read();cached_det.Read();forcing.Read();
+  const bool refine_residual=std::getenv("BSPF_MFEM_REFINE_RESIDUAL")!=nullptr;
   cg.SetRelTol(1e-12);cg.SetAbsTol(0.);cg.SetMaxIter(20000);cg.SetPrintLevel(0);
   cg.SetPreconditioner(fixed_preconditioner);
   sync_device(gpu); const double setup_seconds=elapsed(start);
   double last_linear_seconds=0.,last_rhs_seconds=0.;
+  int iterations=0;
   auto solve = [&]() {
     sync_device(gpu); auto t=Clock::now();
     x=initial_boundary;
     sync_device(gpu);auto rhs_start=Clock::now();
-    b.Assemble();
+    if(supplied_neumann) {
+      const auto &load=samples.at("pressure_neumann_load").v;
+      std::copy(load.begin(),load.end(),b.HostWrite());
+    } else b.Assemble();
     sync_device(gpu);last_rhs_seconds=elapsed(rhs_start);
     a.FormLinearSystem(ess,x,b,A,X,B);
     cg.SetOperator(*A);
     sync_device(gpu);const auto linear_start=Clock::now();cg.Mult(B,X);sync_device(gpu);
+    if(!cg.GetConverged()) throw std::runtime_error("Krylov solver did not converge");
+    iterations=cg.GetNumIterations();
+    if(refine_residual) {
+      Vector defect(B.Size()), correction(B.Size());
+      defect.UseDevice(true); correction.UseDevice(true);
+      A->Mult(X,defect); defect*=-1.; defect+=B;
+      correction=0.;
+      cg.Mult(defect,correction);
+      iterations+=cg.GetNumIterations();
+      X+=correction;
+      sync_device(gpu);
+    }
     last_linear_seconds=elapsed(linear_start);
     a.RecoverFEMSolution(X,b,x);
     sync_device(gpu); double seconds=elapsed(t);
-    if(!cg.GetConverged()) throw std::runtime_error("CG did not converge");
+    if(!cg.GetConverged()) throw std::runtime_error("Krylov solver did not converge");
     return seconds;
   };
-  double first=solve(), first_linear=last_linear_seconds;int first_iterations=cg.GetNumIterations();
+  double first=solve(), first_linear=last_linear_seconds;int first_iterations=iterations;
   memory_snapshot("first_solve");
   std::cout << "first solve " << first << " seconds, iterations " << first_iterations << std::endl;
   for(int i=0;i<warmups;++i) solve();
@@ -355,6 +389,7 @@ int main(int argc, char **argv) { try {
     std::cout << "repeat " << i+1 << ": " << times.back() << " seconds" << std::endl;}
   Vector residual(B.Size()); residual.UseDevice(true); A->Mult(X,residual); residual-=B;
   double relres=residual.Norml2()/std::max(B.Norml2(),1e-300);
+  std::cout<<"True relative residual "<<relres<<std::endl;
   if(!std::isfinite(relres)||relres>2e-11) throw std::runtime_error("True residual check failed");
   memory_snapshot("residual_checked");
   x.HostRead();
@@ -404,7 +439,8 @@ int main(int argc, char **argv) { try {
     <<",\"rhs_host_device_relative_error\":"<<load_check
     <<",\"boundary_initialization\":\"device_copy\""
     <<",\"setup_seconds\":"<<setup_seconds<<",\"first_solve_seconds\":"<<first
-    <<",\"first_iterations\":"<<first_iterations<<",\"iterations\":"<<cg.GetNumIterations()
+    <<",\"first_iterations\":"<<first_iterations<<",\"iterations\":"<<iterations
+    <<",\"residual_correction\":"<<(refine_residual ? "true" : "false")
     <<",\"relative_residual\":"<<relres<<",\"min_jacobian\":"<<min_jac
     <<",\"warmups\":"<<warmups<<",\"repeats\":"<<repeats<<",\"samples_seconds\":";
   array_json(report,times);report<<",\"rhs_samples_seconds\":";array_json(report,rhs_times);

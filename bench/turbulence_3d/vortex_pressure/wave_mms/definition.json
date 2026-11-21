@@ -1,0 +1,12 @@
+{
+  "field": "wave_mms",
+  "q": 144,
+  "pressure_mean_before_centering": -8.656813757434214e-05,
+  "gaussian_multiplier": 0,
+  "wavevector": [
+    18.84955592153876,
+    -12.566370614359172,
+    25.132741228718345
+  ],
+  "phase": 0.37
+}
