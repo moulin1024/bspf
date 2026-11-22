@@ -1,0 +1,13 @@
+{
+  "fit": "local",
+  "n": 257,
+  "factor": 2,
+  "q": 513,
+  "min_weight": -0.0019444950624251567,
+  "negative_weights": 4,
+  "min_mass_eigenvalue": 0.00019003531049224635,
+  "min_stiffness_eigenvalue": -3.7446894259052134e-12,
+  "field": "gaussian",
+  "status": "residual check failed",
+  "diagnostic": "('PCG failed', 240, 1.9808084930953723e-09)"
+}

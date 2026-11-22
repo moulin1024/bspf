@@ -1,0 +1,16 @@
+BSPF 41 wave --integrator lf4
+BSPF 49 wave --integrator lf4
+BSPF 57 wave --integrator lf4
+BSPF 65 wave --integrator lf4
+BSPF 73 wave --integrator lf4
+BSPF 81 wave --integrator lf4
+BSPF 89 wave --integrator lf4
+BSPF 97 wave --integrator lf4
+BSPF 105 wave --integrator lf4
+BSPF 113 wave --integrator lf4
+Chebyshev 17 wave --integrator lf4
+Chebyshev 25 wave --integrator lf4
+Chebyshev 33 wave --integrator lf4
+Chebyshev 41 wave --integrator lf4
+Chebyshev 49 wave --integrator lf4
+Chebyshev 57 wave --integrator lf4

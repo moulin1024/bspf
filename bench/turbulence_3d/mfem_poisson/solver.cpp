@@ -274,15 +274,27 @@ int main(int argc, char **argv) { try {
     load_check=difference.Norml2()/std::max(host_load.Norml2(),1e-300);
     if(load_check>2e-12) throw std::runtime_error("Device/host RHS assembly mismatch");
   }
-  ConstantCoefficient one(1.);
+  const char *wave_env=std::getenv("BSPF_HELMHOLTZ_K");
+  const double k=wave_env ? std::stod(wave_env) : 0.;
+  ConstantCoefficient one(1.), reaction(-k*k);
+  const bool variable=std::getenv("BSPF_HELMHOLTZ_VARIABLE")!=nullptr;
+  FunctionCoefficient diffusion_field([](const Vector &X){return 1.+0.6*X[0];});
+  FunctionCoefficient reaction_field([k](const Vector &X){return -k*k*(1.+0.5*X[1]);});
+  Coefficient &diff_coeff=variable ? static_cast<Coefficient&>(diffusion_field) : static_cast<Coefficient&>(one);
+  Coefficient &mass_coeff=variable ? static_cast<Coefficient&>(reaction_field) : static_cast<Coefficient&>(reaction);
 #ifdef MFEM_USE_MPI
   ParBilinearForm a(&fes);
 #else
   BilinearForm a(&fes);
 #endif
   a.SetAssemblyLevel(AssemblyLevel::PARTIAL);
-  auto *diffusion=new DiffusionIntegrator(one); diffusion->SetIntRule(&ir);
-  a.AddDomainIntegrator(diffusion); a.Assemble();
+  auto *diffusion=new DiffusionIntegrator(diff_coeff); diffusion->SetIntRule(&ir);
+  a.AddDomainIntegrator(diffusion);
+  if(k!=0.) {
+    auto *mass=new MassIntegrator(mass_coeff);
+    mass->SetIntRule(&ir); a.AddDomainIntegrator(mass);
+  }
+  a.Assemble();
   memory_snapshot("operator_assembled");
   coordinates.clear();
   double lor_assembly_seconds=0.,amg_setup_seconds=0.,lor_vertex_error=0.;
@@ -335,17 +347,18 @@ int main(int argc, char **argv) { try {
   memory_snapshot("preconditioner_ready");
   FixedPreconditioner fixed_preconditioner(*preconditioner);
 #ifdef MFEM_USE_MPI
-  ParGridFunction x(&fes);CGSolver cg(MPI_COMM_WORLD);
+  ParGridFunction x(&fes);CGSolver poisson(MPI_COMM_WORLD);MINRESSolver helmholtz(MPI_COMM_WORLD);
 #else
-  GridFunction x(&fes);CGSolver cg;
+  GridFunction x(&fes);CGSolver poisson;MINRESSolver helmholtz;
 #endif
+  IterativeSolver &cg=k!=0. ? static_cast<IterativeSolver&>(helmholtz) : static_cast<IterativeSolver&>(poisson);
   x.UseDevice(true); Vector X,B; OperatorPtr A;
   Vector initial_boundary(ndofs);initial_boundary.UseDevice(true);
   double *initial=initial_boundary.HostWrite();std::fill(initial,initial+ndofs,0.);
   for(int i=0;i<ess.Size();++i) initial[ess[i]]=samples.at("boundary").v[ess[i]];
   initial_boundary.Read();cached_det.Read();forcing.Read();
   const bool refine_residual=std::getenv("BSPF_MFEM_REFINE_RESIDUAL")!=nullptr;
-  cg.SetRelTol(1e-12);cg.SetAbsTol(0.);cg.SetMaxIter(20000);cg.SetPrintLevel(0);
+  cg.SetRelTol(k!=0. ? 1e-14 : 1e-12);cg.SetAbsTol(0.);cg.SetMaxIter(20000);cg.SetPrintLevel(0);
   cg.SetPreconditioner(fixed_preconditioner);
   sync_device(gpu); const double setup_seconds=elapsed(start);
   double last_linear_seconds=0.,last_rhs_seconds=0.;

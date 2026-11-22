@@ -1,0 +1,99 @@
+field,method,n,relative_l2,status
+wave,"Uniform BSPF, default",17,0.03641371014136631,solved
+wave,"Uniform BSPF, default",33,0.0010271262781544467,solved
+wave,"Uniform BSPF, default",65,2.604949943395689e-05,solved
+wave,"Uniform BSPF, default",129,6.302694390079713e-07,solved
+wave,"Uniform BSPF, default",161,1.864088723915842e-07,solved
+wave,"Uniform BSPF, default",177,1.1205725459936365e-07,solved
+wave,"Uniform BSPF, default",257,1.4614438509994817e-08,solved
+wave,"Fixed spans, order 6",17,0.2111381664281567,solved
+wave,"Fixed spans, order 6",33,0.0004191194657426188,solved
+wave,"Fixed spans, order 6",65,1.8415214150792495e-07,solved
+wave,"Fixed spans, order 6",129,2.8723431795282783e-10,solved
+wave,"Fixed spans, order 6",161,5.234675256511721e-10,solved
+wave,"Fixed spans, order 6",177,9.37823126166569e-10,solved
+wave,"Fixed spans, order 6",257,7.520111867727674e-09,solved
+wave,"Fixed spans, order 8",17,0.21112345324841458,solved
+wave,"Fixed spans, order 8",33,0.0004191704089952276,solved
+wave,"Fixed spans, order 8",65,1.8034064013523615e-07,solved
+wave,"Fixed spans, order 8",129,7.277267519842202e-08,solved
+wave,"Fixed spans, order 8",161,,failed cardinality check
+wave,"Fixed spans, order 8",177,,failed cardinality check
+wave,"Fixed spans, order 8",257,,failed cardinality check
+wave,"Refined spans, order 6",17,0.2111381664281567,solved
+wave,"Refined spans, order 6",33,0.0004191194660048523,solved
+wave,"Refined spans, order 6",65,1.8416041719205065e-07,solved
+wave,"Refined spans, order 6",129,4.6301462239625895e-11,solved
+wave,"Refined spans, order 6",161,6.446691819592213e-12,solved
+wave,"Refined spans, order 6",177,5.5906769123199755e-12,solved
+wave,"Refined spans, order 6",257,4.188177086351062e-12,solved
+wave,"Refined spans, order 8",17,0.21112345324841458,solved
+wave,"Refined spans, order 8",33,0.0004191704092743032,solved
+wave,"Refined spans, order 8",65,1.8034853383353394e-07,solved
+wave,"Refined spans, order 8",129,6.737853159160377e-10,solved
+wave,"Refined spans, order 8",161,6.437243916149133e-10,solved
+wave,"Refined spans, order 8",177,6.367153687037567e-10,solved
+wave,"Refined spans, order 8",257,5.781014050522545e-10,solved
+wave,Symmetric-QR BSPF,17,0.0065233664174700725,solved
+wave,Symmetric-QR BSPF,33,1.5276194254269037e-11,solved
+wave,Symmetric-QR BSPF,65,3.704615884564334e-12,solved
+wave,Symmetric-QR BSPF,129,1.4967886459783692e-12,solved
+wave,Symmetric-QR BSPF,161,1.521378221693692e-12,solved
+wave,Symmetric-QR BSPF,177,1.5219433542348984e-12,solved
+wave,Symmetric-QR BSPF,257,1.5414473994359056e-12,solved
+wave,Chebyshev–Galerkin,17,0.013068965907388841,solved
+wave,Chebyshev–Galerkin,33,4.2570454689764644e-11,solved
+wave,Chebyshev–Galerkin,65,3.8790686703685455e-12,solved
+wave,Chebyshev–Galerkin,129,1.5033792400890482e-12,solved
+wave,Chebyshev–Galerkin,161,1.528040771229415e-12,solved
+wave,Chebyshev–Galerkin,177,1.5382364861939013e-12,solved
+wave,Chebyshev–Galerkin,257,1.5357675720156356e-12,solved
+gaussian,"Uniform BSPF, default",17,0.0239618211128983,solved
+gaussian,"Uniform BSPF, default",33,0.0057453046320243865,solved
+gaussian,"Uniform BSPF, default",65,0.0001349193705233811,solved
+gaussian,"Uniform BSPF, default",129,2.2927095139915194e-07,solved
+gaussian,"Uniform BSPF, default",161,5.3662165084834715e-08,solved
+gaussian,"Uniform BSPF, default",177,2.694691585098656e-08,solved
+gaussian,"Uniform BSPF, default",257,2.808226324388205e-09,solved
+gaussian,"Fixed spans, order 6",17,0.039730615382627316,solved
+gaussian,"Fixed spans, order 6",33,0.009194442820899856,solved
+gaussian,"Fixed spans, order 6",65,0.0012443334296060999,solved
+gaussian,"Fixed spans, order 6",129,1.2745374806743282e-05,solved
+gaussian,"Fixed spans, order 6",161,8.728076384902669e-07,solved
+gaussian,"Fixed spans, order 6",177,2.9797921732237057e-07,solved
+gaussian,"Fixed spans, order 6",257,6.714562028394806e-09,solved
+gaussian,"Fixed spans, order 8",17,0.03972789139770752,solved
+gaussian,"Fixed spans, order 8",33,0.009194006207851319,solved
+gaussian,"Fixed spans, order 8",65,0.0012441746557064833,solved
+gaussian,"Fixed spans, order 8",129,1.2756923618659721e-05,solved
+gaussian,"Fixed spans, order 8",161,,failed cardinality check
+gaussian,"Fixed spans, order 8",177,,failed cardinality check
+gaussian,"Fixed spans, order 8",257,,failed cardinality check
+gaussian,"Refined spans, order 6",17,0.039730615382627316,solved
+gaussian,"Refined spans, order 6",33,0.00919445687641109,solved
+gaussian,"Refined spans, order 6",65,0.0012443524004055293,solved
+gaussian,"Refined spans, order 6",129,1.2761283959960618e-05,solved
+gaussian,"Refined spans, order 6",161,8.743573952720465e-07,solved
+gaussian,"Refined spans, order 6",177,2.9863760071413576e-07,solved
+gaussian,"Refined spans, order 6",257,1.6395150247362082e-09,solved
+gaussian,"Refined spans, order 8",17,0.03972789139770752,solved
+gaussian,"Refined spans, order 8",33,0.00919402025129831,solved
+gaussian,"Refined spans, order 8",65,0.001244192785382676,solved
+gaussian,"Refined spans, order 8",129,1.2755599536589454e-05,solved
+gaussian,"Refined spans, order 8",161,8.738730038866506e-07,solved
+gaussian,"Refined spans, order 8",177,2.9838622067480295e-07,solved
+gaussian,"Refined spans, order 8",257,1.7352088485835222e-09,solved
+gaussian,Symmetric-QR BSPF,17,0.03372393150370397,solved
+gaussian,Symmetric-QR BSPF,33,0.00974212400458922,solved
+gaussian,Symmetric-QR BSPF,65,0.0008401813454855384,solved
+gaussian,Symmetric-QR BSPF,129,4.860757825204934e-07,solved
+gaussian,Symmetric-QR BSPF,161,4.300564750796799e-09,solved
+gaussian,Symmetric-QR BSPF,177,2.4497893198889665e-10,solved
+gaussian,Symmetric-QR BSPF,257,1.0496364625203428e-12,solved
+gaussian,Chebyshev–Galerkin,17,0.034882200673518736,solved
+gaussian,Chebyshev–Galerkin,33,0.011055450027846898,solved
+gaussian,Chebyshev–Galerkin,65,0.0014850191754919198,solved
+gaussian,Chebyshev–Galerkin,129,3.831646253064029e-06,solved
+gaussian,Chebyshev–Galerkin,161,6.702732580441704e-08,solved
+gaussian,Chebyshev–Galerkin,177,6.69617260794133e-09,solved
+gaussian,Chebyshev–Galerkin,257,1.048041376930168e-12,solved

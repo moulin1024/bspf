@@ -8,8 +8,9 @@ void udfDirichlet(bcData *bc) {}
 #endif
 
 static std::vector<double> reference;
-static const bool vortex = std::getenv("BSPF_VORTEX_NEUMANN") != nullptr;
+static const bool planar = std::getenv("BSPF_PLANAR_POISSON") != nullptr;
 static bool exported = false;
+static const bool vortex = std::getenv("BSPF_VORTEX_NEUMANN") != nullptr;
 static void save(const char *file, const std::vector<double>& v) {
   std::ofstream f(file, std::ios::binary); f.write((const char*)v.data(),v.size()*sizeof(double));
   if(!f) throw std::runtime_error("output failed");
@@ -21,7 +22,7 @@ static std::vector<double> read(const char *file, size_t n) {
   return v;
 }
 void UDF_Setup0(MPI_Comm comm, setupAide &options) {
-  options.setArgs("ELLIPTIC POISSON HELMHOLTZ TYPE", "POISSON");
+  options.setArgs("ELLIPTIC POISSON HELMHOLTZ TYPE", std::getenv("BSPF_HELMHOLTZ_K") ? "HELMHOLTZ" : "POISSON");
 }
 void UDF_Setup() {
   auto mesh=nrs->meshV;
@@ -30,6 +31,12 @@ void UDF_Setup() {
   for(int i=0;i<mesh->Nlocal;++i) {
     double s=x[i],t=y[i],u=z[i];
     reference[3*i]=s; reference[3*i+1]=t; reference[3*i+2]=u;
+    if (planar) {
+      const double pi = std::acos(-1.);
+      x[i]=1+s+.07*std::sin(pi*t);
+      y[i]=t+.04*std::sin(pi*s);
+      continue;
+    }
     auto phi=[](double v){return 4*v*(1-v);};
     x[i]=s+.08*(1-2*s)*phi(t)*phi(u);
     y[i]=t-.06*(1-2*t)*phi(s)*phi(u);
@@ -53,7 +60,7 @@ void UDF_ExecuteStep(double time,int tstep) {
   std::set<hlong> ids(gid.begin(),gid.end()),freeIds;
   for(int i=0;i<n;++i) {
     bool boundary=false;
-    for(int j=0;j<3;++j) boundary |= reference[3*i+j]<1e-12 || reference[3*i+j]>1-1e-12;
+    for(int j=0;j<(planar?2:3);++j) boundary |= reference[3*i+j]<1e-12 || reference[3*i+j]>1-1e-12;
     if(vortex || !boundary)freeIds.insert(gid[i]);
   }
   {std::ofstream f("mesh.json"); f<<"{\"elements\":"<<mesh->Nelements<<",\"p\":"<<mesh->N<<",\"local_nodes\":"<<n<<",\"unique_dofs\":"<<ids.size()<<",\"free_dofs\":"<<freeIds.size()<<"}\n";}
@@ -61,19 +68,64 @@ void UDF_ExecuteStep(double time,int tstep) {
   auto exact=read("exact.bin",n),force=read("force.bin",n);
   std::vector<double> lift(n,0);
   for(int i=0;i<n;++i) {
-    bool b=false;for(int j=0;j<3;++j)b|=reference[3*i+j]<1e-12 || reference[3*i+j]>1-1e-12;
+    bool b=false;for(int j=0;j<(planar?2:3);++j)b|=reference[3*i+j]<1e-12 || reference[3*i+j]>1-1e-12;
     if(b)lift[i]=exact[i];
   }
   deviceMemory<dfloat> o_lambda(n),o_f(n),o_rhs(n),o_lift(n),o_x(n);
   occa::memory o_zero;
-  platform->linAlg->fill(n,1.,o_lambda);
+  deviceMemory<dfloat> reaction;
+  if(const char *value=std::getenv("BSPF_HELMHOLTZ_K")) {
+    const double k=std::stod(value);
+    reaction=deviceMemory<dfloat>(n);
+    platform->linAlg->fill(n,-k*k,reaction);
+    o_zero=reaction;
+  }
+  if(std::getenv("BSPF_HELMHOLTZ_VARIABLE")) {
+    const double k=std::stod(std::getenv("BSPF_HELMHOLTZ_K"));
+    std::vector<dfloat> diffusion(n), mass(n);
+    for(int i=0;i<n;++i) {
+      diffusion[i]=1.+0.6*x[i]; mass[i]=-k*k*(1.+0.5*y[i]);
+    }
+    o_lambda.copyFrom(diffusion); reaction.copyFrom(mass);
+  } else {
+    platform->linAlg->fill(n,1.,o_lambda);
+  }
   o_f.copyFrom(force);o_lift.copyFrom(lift);
   std::vector<int> bc(mesh->Nelements*mesh->Nfaces);
-  for(size_t i=0;i<bc.size();++i)if(mesh->EToB[i]>0)
+  for(size_t i=0;i<bc.size();++i) {
+    if(mesh->EToB[i]<=0) continue;
     bc[i]=vortex ? ellipticBcType::NEUMANN : ellipticBcType::DIRICHLET;
+    if(planar) {
+      // A cap has constant z over the entire face, including its interior.
+      auto *nodes=mesh->vmapM+i*mesh->Nfp;
+      bool cap=true;
+      for(int j=1;j<mesh->Nfp;++j) cap &= std::abs(z[nodes[j]]-z[nodes[0]])<1e-13;
+      if(cap) bc[i]=ellipticBcType::NEUMANN;
+    }
+  }
   platform->device.finish();double start=MPI_Wtime();
   elliptic solver("elliptic poisson",mesh,n,bc,o_lambda,o_zero);
   platform->device.finish();double setup=MPI_Wtime()-start;
+  const char *batch_count = std::getenv(planar ? "BSPF_PLANAR_LOAD_COUNT" : "BSPF_VOLUME_LOAD_COUNT");
+  if (batch_count) {
+    int count=std::stoi(batch_count);
+    std::ofstream times("load_times.txt"); times<<std::setprecision(17);
+    for(int j=0;j<count;++j) {
+      std::string suffix=std::to_string(j)+".bin";
+      auto load=read(("load"+suffix).c_str(),n);
+      o_f.copyFrom(load);
+      platform->device.finish();
+      const double begin=MPI_Wtime();
+      o_rhs.copyFrom(o_f);
+      platform->linAlg->fill(n,0.,o_x);
+      platform->linAlg->axmyMany(n,1,n,0,1.,mesh->o_Jw,o_rhs);
+      solver.solve(o_lambda,o_zero,o_rhs,o_x);
+      platform->device.finish(); times<<MPI_Wtime()-begin<<"\n";
+      std::vector<double> values(n); o_x.copyTo(values);
+      save(("field"+suffix).c_str(),values);
+    }
+    return;
+  }
   std::ofstream f("timing.json"); f<<std::setprecision(17)<<"{\"preconditioner_setup_s\":"<<setup<<",\"runs\":[";
   for(int rep=0;rep<4;++rep) {
     platform->device.finish();start=MPI_Wtime();

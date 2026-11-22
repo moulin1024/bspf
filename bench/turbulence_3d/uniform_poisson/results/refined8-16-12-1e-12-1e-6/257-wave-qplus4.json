@@ -1,0 +1,41 @@
+{
+  "method": "refined8",
+  "fit": [
+    "16",
+    "12",
+    "1e-12",
+    "1e-6"
+  ],
+  "n": 257,
+  "field": "wave",
+  "q": 640,
+  "extra": 4,
+  "spacing": 0.00390625,
+  "cardinal_defect": 1.724021339005106e-09,
+  "raw_constant_defects": [
+    2.3573050178526955e-09,
+    5.534001914497821e-07
+  ],
+  "mean_removed": -7.500105526540818e-14,
+  "audit_means": [
+    -2.5615329592026223e-14,
+    0.0
+  ],
+  "relative_l2": 5.718098904833361e-10,
+  "audit_errors": [
+    5.877315078563457e-10,
+    5.718098904833361e-10
+  ],
+  "iterations": 21,
+  "residual": 1.7872795531183575e-11,
+  "solve_coordinates": "nodal",
+  "compatibility_source_correction": 9.373917704859891e-14,
+  "fine_audit_errors": [
+    5.573765906402715e-10,
+    5.938350967728923e-10
+  ],
+  "fine_audit_nodes": [
+    768,
+    1024
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "method": "Chebyshev",
+  "n": 161,
+  "field": "gaussian",
+  "integrator": "lf4",
+  "final_time": 0.5,
+  "omega": 6.283185307179586,
+  "lambda_max": 825683013.4944947,
+  "lanczos_residual": 1.4063262969165048e-06,
+  "lanczos_iterations": 10,
+  "critical_dt": 0.00012055464485292664,
+  "leapfrog_critical_dt": 6.960225665789694e-05,
+  "setup_s": 2.931320868432522,
+  "lanczos_s": 1.7506771683692932,
+  "initial_error": 7.704894194065868e-08,
+  "preconditioner_ranks": [
+    6,
+    6
+  ],
+  "quadrature_check": 2.5963229449963316e-14,
+  "gpu": "NVIDIA A100-SXM-64GB",
+  "node": "lrdn0096.leonardo.local",
+  "job": "65105719",
+  "trials": [
+    {
+      "steps": 4609,
+      "dt": 0.00010848340203948796,
+      "dt_over_critical": 0.8998691188699924,
+      "march_s": 1149.960566131398,
+      "seconds_per_step": 0.24950326885037927,
+      "relative_rms": 8.088640671278802e-08,
+      "mass_iterations_per_solve": 3.8026686916901715
+    }
+  ],
+  "note": "halving check cancelled; first-level trial recovered from the job log"
+}

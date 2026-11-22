@@ -34,6 +34,11 @@ def case(output,e,sampler,polynomial=False,audit_only=False):
             raise ValueError('Different MMS in existing results; choose a separate --output directory')
     if not audit_only:
         for name in ['poisson.udf','poisson.par']:shutil.copyfile(HERE/name,folder/name)
+        if os.environ.get('BSPF_HELMHOLTZ_K'):
+            par=folder/'poisson.par'
+            par.write_text(par.read_text().replace('cg+maxiter=20000','gmres+nVector=200+maxiter=60000')
+                           .replace('preconditioner = multigrid','preconditioner = jacobi')
+                           .replace('1e-12+relative','1e-14+relative'))
         write_mesh(folder/'poisson.re2',e)
         native(folder,True)
     mesh=json.loads((folder/'mesh.json').read_text())
@@ -86,6 +91,6 @@ def main():
     sampler=Sampler(args.modes)
     args.output.mkdir(parents=True,exist_ok=True)
     for e in args.elements:
-        if not 1<=e<=18:raise ValueError('Current benchmark cap: 18 elements per axis (145 global nodes)')
+        if not 1<=e<=48:raise ValueError('Current benchmark cap: 48 elements per axis (385 global nodes)')
         case(args.output,e,sampler,args.polynomial,args.audit_only)
 if __name__=='__main__':main()

@@ -1,0 +1,27 @@
+{
+  "method": "refined12pt",
+  "n": 57,
+  "field": "gaussian",
+  "q": 162,
+  "extra": 4,
+  "spacing": 0.017857142857142856,
+  "cardinal_defect": 3.2653550428887104e-11,
+  "raw_constant_defects": [
+    9.32245391993547e-11,
+    4.475516846014216e-09
+  ],
+  "mean_removed": -1.0994536562306647e-12,
+  "audit_means": [
+    1.367533662171524e-12,
+    0.0
+  ],
+  "relative_l2": 0.0008131379891028506,
+  "audit_errors": [
+    0.000813137989077964,
+    0.0008131379891028506
+  ],
+  "iterations": 26,
+  "residual": 6.295922196413165e-10,
+  "solve_coordinates": "nodal",
+  "compatibility_source_correction": -1.6776435313411887e-11
+}

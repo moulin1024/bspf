@@ -1,0 +1,24 @@
+{
+  "method": "Chebyshev",
+  "n": 177,
+  "field": "wave",
+  "nodal_relative_rms": 1.1433826974668706e-13,
+  "wall_median_s": 0.3163175140507519,
+  "gpu": "NVIDIA A100-SXM-64GB",
+  "linear_samples_seconds": [
+    0.31611568201333284,
+    0.3163659970741719,
+    0.3163175140507519
+  ],
+  "setup_inclusive_wall_s": 1.1431382328737527,
+  "shared_setup_s": 0.6477483350317925,
+  "residual": 2.5909675553655083e-12,
+  "iterations": 35,
+  "fp64_fallback": false,
+  "compatibility_source_correction": 9.412091638416656e-14,
+  "solver": "graded refinement",
+  "node": "lrdn0055.leonardo.local",
+  "job": "65065620",
+  "device": "0",
+  "order": 1
+}

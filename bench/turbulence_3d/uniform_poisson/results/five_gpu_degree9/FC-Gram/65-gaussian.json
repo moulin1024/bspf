@@ -1,0 +1,17 @@
+{
+  "method": "FC-Gram",
+  "n": 65,
+  "field": "gaussian",
+  "nodal_relative_rms": 0.07680652315234758,
+  "wall_median_s": 0.18805848434567451,
+  "gpu": "NVIDIA A100-SXM-64GB",
+  "linear_samples_seconds": [
+    0.18805553019046783,
+    0.18832349963486195,
+    0.18805848434567451
+  ],
+  "residual": 5.3631052039184275e-14,
+  "compatibility_source_correction": 0.060721455242311394,
+  "load_rms": 167.1336408025196,
+  "setup_inclusive_wall_s": 0.20993838645517826
+}

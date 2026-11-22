@@ -1,0 +1,25 @@
+{
+  "fit": "local",
+  "n": 65,
+  "factor": 3,
+  "q": 193,
+  "min_weight": -0.005185320166467084,
+  "negative_weights": 4,
+  "min_mass_eigenvalue": 0.0014604340004754997,
+  "min_stiffness_eigenvalue": 1.7685567652989248e-12,
+  "field": "gaussian",
+  "status": "solved",
+  "audit_nodes": [
+    321,
+    449
+  ],
+  "audit_errors": [
+    0.00035090499166080976,
+    0.0003506671050564026
+  ],
+  "relative_l2": 0.0003506671050564026,
+  "iterations": 34,
+  "residual": 6.343856531945481e-10,
+  "solve_coordinates": "nodal",
+  "compatibility_source_correction": 5.574325744956109e-07
+}

@@ -19,3 +19,12 @@ experimental/*
 
 # Reusable mapping implementation; other local research stays ignored.
 !/experimental/stokes_chebyshev_atlas/
+
+# Local FC-Gram module dependencies, virtual environment and scheduler logs.
+/.fc-module-deps/
+/.venv-fc-gram/
+/fc-gram-*.log
+
+# Locally built GPU comparison toolchains.
+/.toolchains/
+/toolchain-*.log

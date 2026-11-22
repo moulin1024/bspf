@@ -1,0 +1,27 @@
+{
+  "method": "jets6",
+  "n": 65,
+  "field": "gaussian",
+  "q": 198,
+  "extra": 4,
+  "spacing": 0.015625,
+  "cardinal_defect": 1.8045394238715045e-12,
+  "raw_constant_defects": [
+    7.139400182154532e-12,
+    1.650050762691535e-09
+  ],
+  "mean_removed": -2.0576330588810368e-14,
+  "audit_means": [
+    6.633084074832095e-14,
+    0.0
+  ],
+  "relative_l2": 0.001244333429692354,
+  "audit_errors": [
+    0.0012443334296898894,
+    0.001244333429692354
+  ],
+  "iterations": 21,
+  "residual": 1.082261218261922e-11,
+  "solve_coordinates": "nodal",
+  "compatibility_source_correction": -1.1539682253237016e-15
+}

@@ -1,0 +1,21 @@
+{
+  "method": "BSPF",
+  "n": 97,
+  "field": "gaussian",
+  "nodal_relative_rms": 0.001040686157988799,
+  "wall_median_s": 0.4030833130236715,
+  "gpu": "NVIDIA A100-SXM-64GB",
+  "setup_inclusive_wall_s": 1.098505262983963,
+  "shared_setup_s": 0.6645890409126878,
+  "linear_samples_seconds": [
+    0.40295788599178195,
+    0.4041913580149412,
+    0.4030833130236715
+  ],
+  "residual": 3.8752720246394584e-13,
+  "iterations": 26,
+  "load_degree": 9,
+  "metric_degree": 24,
+  "direct_modal": 1,
+  "span_origin": "midpoint"
+}

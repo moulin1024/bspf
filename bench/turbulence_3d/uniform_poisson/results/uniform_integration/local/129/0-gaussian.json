@@ -1,0 +1,13 @@
+{
+  "fit": "local",
+  "n": 129,
+  "factor": 0,
+  "q": 129,
+  "min_weight": -0.031071123427927807,
+  "negative_weights": 8,
+  "min_mass_eigenvalue": -0.031071123427928636,
+  "min_stiffness_eigenvalue": -889.1101086518618,
+  "field": "gaussian",
+  "status": "indefinite",
+  "negative_mass_modes": 8
+}

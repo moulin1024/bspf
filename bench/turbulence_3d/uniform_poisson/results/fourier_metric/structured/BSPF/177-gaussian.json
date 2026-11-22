@@ -1,0 +1,42 @@
+{
+  "method": "BSPF",
+  "n": 177,
+  "field": "gaussian",
+  "nodal_relative_rms": 1.5302451664168543e-07,
+  "wall_median_s": 1.4712227620184422,
+  "gpu": "NVIDIA A100-SXM-64GB",
+  "shared_setup_s": 6.857203524559736,
+  "linear_samples_seconds": [
+    1.4712227620184422,
+    1.4712493112310767,
+    1.4709894750267267
+  ],
+  "residual": 7.935410397967305e-11,
+  "iterations": 35,
+  "load_degree": 9,
+  "metric_degree": 24,
+  "direct_modal": 1,
+  "load_variant": "native",
+  "span_origin": "midpoint",
+  "solver": "graded refinement",
+  "fp64_fallback": false,
+  "structured_setup_s": 0.4963169852271676,
+  "gram_relative_defects": {
+    "(0, 0)": 2.3863146407861326e-13,
+    "(1, 0)": 3.659458067377644e-14,
+    "(1, 1)": 1.805882975395956e-14,
+    "(0, 1)": 3.536206570579321e-14
+  },
+  "random_operator_relative_defect": 1.295852093152841e-12,
+  "dense_apply_samples_s": [
+    0.13132473081350327,
+    0.13151175249367952,
+    0.13164944387972355
+  ],
+  "structured_apply_samples_s": [
+    1.1709372652694583,
+    1.170451633632183,
+    1.1703453613445163
+  ],
+  "relative_pressure_difference": 1.6435624799022374e-12
+}

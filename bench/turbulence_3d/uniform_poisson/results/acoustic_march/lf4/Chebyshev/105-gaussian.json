@@ -1,0 +1,44 @@
+{
+  "method": "Chebyshev",
+  "n": 105,
+  "field": "gaussian",
+  "integrator": "lf4",
+  "final_time": 0.5,
+  "omega": 6.283185307179586,
+  "lambda_max": 150228800.31160903,
+  "lanczos_residual": 1.7113177477676896e-06,
+  "lanczos_iterations": 13,
+  "critical_dt": 0.00028262724393715116,
+  "leapfrog_critical_dt": 0.00016317491536743626,
+  "setup_s": 0.5953496433794498,
+  "lanczos_s": 0.513376010581851,
+  "initial_error": 5.6508843504840874e-05,
+  "preconditioner_ranks": [
+    6,
+    6
+  ],
+  "quadrature_check": 2.0801239289674194e-14,
+  "gpu": "NVIDIA A100-SXM-64GB",
+  "node": "lrdn0098.leonardo.local",
+  "job": "65105316",
+  "trials": [
+    {
+      "steps": 1966,
+      "dt": 0.000254323499491353,
+      "dt_over_critical": 0.8998548616491757,
+      "march_s": 107.34986689686775,
+      "seconds_per_step": 0.054603187638284714,
+      "relative_rms": 5.917403064302138e-05,
+      "mass_iterations_per_solve": 4.432604272634792
+    },
+    {
+      "steps": 3932,
+      "dt": 0.0001271617497456765,
+      "dt_over_critical": 0.44992743082458786,
+      "march_s": 212.27553545869887,
+      "seconds_per_step": 0.05398665703425709,
+      "relative_rms": 5.936082282057916e-05,
+      "mass_iterations_per_solve": 4.236266531027467
+    }
+  ]
+}

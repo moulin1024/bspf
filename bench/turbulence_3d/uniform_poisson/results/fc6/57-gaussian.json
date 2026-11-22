@@ -1,0 +1,1 @@
+{"n": 57, "field": "gaussian", "d": 6, "c": 25, "relative_l2": 0.022022654936379407, "audit_errors": [0.022022654936363368, 0.022022654936379407], "mean_removed": -0.01714373098098301, "residual": 3.698589937565231e-14, "compatibility_source_correction": 0.016209870336401255, "load_rms": 167.78323071951488}

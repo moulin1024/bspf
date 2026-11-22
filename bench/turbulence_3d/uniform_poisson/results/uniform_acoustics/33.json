@@ -1,0 +1,23 @@
+{
+  "n": 33,
+  "lambda_max": 246965.51943157474,
+  "critical_dt": 0.004024499097623481,
+  "relative_residual": 1.3158882923988484e-06,
+  "iterations": 21,
+  "time_march": [
+    {
+      "factor": 0.99,
+      "steps": 120,
+      "final_norm_ratio": 0.8320264026879259,
+      "peak_sampled_norm_ratio": 1.0
+    },
+    {
+      "factor": 1.01,
+      "steps": 120,
+      "final_norm_ratio": 267397534921903.7,
+      "peak_sampled_norm_ratio": 267397534921903.7
+    }
+  ],
+  "chebyshev_dt": 0.0016219657390046235,
+  "dt_ratio": 2.481247908536747
+}

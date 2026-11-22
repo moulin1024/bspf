@@ -1,0 +1,10 @@
+{
+  "n": 97,
+  "lambda_max": 2244008.1783187347,
+  "critical_dt": 0.0013351122416622486,
+  "relative_residual": 9.61268283228725e-07,
+  "iterations": 46,
+  "chebyshev_dt": 0.000191070135402721,
+  "dt_ratio": 6.98755061249219,
+  "independent_dt_relative_difference": 2.8055335832277706e-12
+}

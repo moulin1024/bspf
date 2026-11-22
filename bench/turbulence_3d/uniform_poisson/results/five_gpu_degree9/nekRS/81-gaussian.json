@@ -1,0 +1,16 @@
+{
+  "method": "nekRS",
+  "n": 81,
+  "field": "gaussian",
+  "nodal_relative_rms": 0.0007113367543637529,
+  "wall_median_s": 0.028890930999999398,
+  "gpu": "NVIDIA A100-SXM-64GB",
+  "residual": 4.936177697096363e-13,
+  "linear_samples_seconds": [
+    0.02890604099999905,
+    0.028890930999999398,
+    0.02884032999999775
+  ],
+  "preconditioner": "multigrid",
+  "compatibility_source_correction": -0.0002751399346272044
+}

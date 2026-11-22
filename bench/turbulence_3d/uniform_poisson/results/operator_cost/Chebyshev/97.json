@@ -1,0 +1,20 @@
+{
+  "stiffness_apply_s": 0.014968980196863413,
+  "mass_apply_s": 0.0003336966037750244,
+  "consistent_mass_solve_cold_s": 0.008021321520209313,
+  "consistent_mass_cold_iterations": 5.0,
+  "lf4_step_consistent_s": 0.043998533580452207,
+  "lf4_consistent_warm_iterations": 4.05,
+  "method": "Chebyshev",
+  "n": 97,
+  "dofs": 912673,
+  "lambda_max": 109565637.13474302,
+  "lambda_h2": 11888.632501599717,
+  "lf2_critical_dt": 0.00019107013541333584,
+  "lf4_critical_dt": 0.00033094318234496307,
+  "lanczos_iterations": 13,
+  "gpu": "NVIDIA A100-SXM-64GB",
+  "node": "lrdn0059.leonardo.local",
+  "job": "65116134",
+  "repeats": 20
+}

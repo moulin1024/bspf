@@ -1,0 +1,1 @@
+{"method": "FC-Gram", "n": 67, "field": "gaussian", "degree": null, "elements": null, "panels": 11, "orders": [27, 35], "relative_l2": 0.010361619284704955, "audit_errors": [0.010361619284667025, 0.010361619284704955], "gauge_shift": -0.019006983168499414, "residual": 4.9310471674077476e-14, "compatibility_source_correction": 0.02583687620006293, "load_rms": 166.95862169399243}

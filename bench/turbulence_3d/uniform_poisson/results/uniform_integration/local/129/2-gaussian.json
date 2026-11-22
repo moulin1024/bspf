@@ -1,0 +1,14 @@
+{
+  "fit": "local",
+  "n": 129,
+  "factor": 2,
+  "endpoint_order": 10,
+  "q": 257,
+  "min_weight": -0.0038889901248503134,
+  "negative_weights": 4,
+  "min_mass_eigenvalue": 0.0003797642561002338,
+  "min_stiffness_eigenvalue": -2.8621851653255306e-13,
+  "field": "gaussian",
+  "status": "residual check failed",
+  "diagnostic": "('PCG failed nodal residual check after modal solve', 7.087187680518503e-08)"
+}

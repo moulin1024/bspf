@@ -1,0 +1,16 @@
+{
+  "method": "nekRS",
+  "n": 57,
+  "field": "wave",
+  "nodal_relative_rms": 1.953155493847528e-06,
+  "wall_median_s": 0.054010004000002,
+  "gpu": "NVIDIA A100-SXM-64GB",
+  "residual": 9.19990552325818e-13,
+  "linear_samples_seconds": [
+    0.054048789999999514,
+    0.05397291299999907,
+    0.054010004000002
+  ],
+  "preconditioner": "multigrid",
+  "compatibility_source_correction": 1.051958942660283e-13
+}

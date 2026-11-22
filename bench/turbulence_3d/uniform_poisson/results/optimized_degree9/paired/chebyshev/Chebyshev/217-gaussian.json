@@ -1,0 +1,22 @@
+{
+  "method": "Chebyshev",
+  "n": 217,
+  "field": "gaussian",
+  "nodal_relative_rms": 1.1660255990799091e-11,
+  "wall_median_s": 1.0222140047699213,
+  "gpu": "NVIDIA A100-SXM-64GB",
+  "iterations": 20,
+  "residual": 1.8593019942125564e-11,
+  "solve_coordinates": "nodal",
+  "linear_samples_seconds": [
+    1.0227915341965854,
+    1.0222140047699213,
+    1.0221313028596342
+  ],
+  "compatibility_source_correction": 8.2340441077785e-15,
+  "setup_inclusive_wall_s": 1.9895768673159182,
+  "node": "lrdn0456.leonardo.local",
+  "job": "65065168",
+  "device": "0",
+  "order": 0
+}

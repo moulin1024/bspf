@@ -1,0 +1,6 @@
+Chebyshev 33 wave --integrator lf2 --final-time 0.05 --output bench/turbulence_3d/uniform_poisson/results/acoustic_march_pilot
+BSPF 33 wave --integrator lf2 --final-time 0.05 --output bench/turbulence_3d/uniform_poisson/results/acoustic_march_pilot
+BSPF 97 gaussian --pilot 20
+Chebyshev 97 gaussian --pilot 20
+BSPF 177 gaussian --pilot 20
+Chebyshev 177 gaussian --pilot 20

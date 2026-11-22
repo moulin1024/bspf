@@ -1,0 +1,1 @@
+{"method": "BSPF", "n": 37, "field": "wave", "degree": null, "elements": null, "panels": 6, "orders": [48, 64], "relative_l2": 2.5372041258868326e-06, "audit_errors": [2.537204135233979e-06, 2.5372041258868326e-06], "gauge_shift": -7.663070246290207e-16, "iterations": 21, "residual": 5.05076519857974e-11, "solve_coordinates": "nodal", "compatibility_source_correction": 0.0}

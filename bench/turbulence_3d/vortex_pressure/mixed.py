@@ -65,7 +65,7 @@ class Field:
         return (wave+self.scale*g[...,0]-self.mean, float(K@K)*wave+self.scale*g[...,1],
                 cos[...,None]*self.k+self.scale*g[...,2:])
 
-    def weak_load(self,z,w,B):
+    def weak_load(self,z,w,B,trace=None):
         from sweep import coords,transform
         q=len(z);B=cp.asarray(B);z,w=cp.asarray(z),cp.asarray(w)
         measure=cp.empty((q,q,q));vol_rhs=cp.empty_like(measure)
@@ -75,6 +75,7 @@ class Field:
             measure[s]=det*w[s,None,None]*w[None,:,None]*w[None,None,:]
             vol_rhs[s]=measure[s]*self.values(X)[1]
         b=transform(vol_rhs,B.T,B.T,B.T,cp)
+        compatibility=vol_rhs.sum()
         for axis in range(3):
             for side,idx in [(0,0),(1,-1)]:
                 lines=[z,z,z];lines[axis]=cp.asarray([float(side)])
@@ -82,8 +83,15 @@ class Field:
                 area=(2*side-1)*det[...,None]*cp.linalg.inv(J)[...,axis,:]
                 flux=cp.sum(self.values(X)[2]*area,axis=-1).squeeze(axis=2-axis)
                 sl=[slice(None)]*3;sl[2-axis]=idx
-                b[tuple(sl)]+=B.T@(flux*w[:,None]*w[None,:])@B
-        correction=float(b.sum()/measure.sum())
+                face=flux*w[:,None]*w[None,:]
+                compatibility+=face.sum()
+                face_load=B.T@face@B
+                if trace is None:b[tuple(sl)]+=face_load
+                else:
+                    face_load=cp.expand_dims(face_load,2-axis)
+                    shape=[1,1,1];shape[2-axis]=B.shape[1]
+                    b+=face_load*trace[side].reshape(shape)
+        correction=float((b.sum() if trace is None else compatibility)/measure.sum())
         b-=correction*transform(measure,B.T,B.T,B.T,cp)
         return b,correction
 

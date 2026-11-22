@@ -6,23 +6,23 @@ from sweep import field_name,ROOT,BOX,DATA,coords,transform,kernel_sampler
 from petsc_fd.discretization import geometry
 
 
-def extension(n):
-    with np.load(ROOT/'fc_poisson/vendor/fcgram_matrices/FCGram_data_d8_c25.npz') as d:
+def extension(n, d=8):
+    with np.load(ROOT/f'fc_poisson/vendor/fcgram_matrices/FCGram_data_d{d}_c25.npz') as table:
         E=np.zeros((n+50,n));E[25:-25]=np.eye(n)
-        E[:25,:8]=d['AlQl'];E[-25:,-8:]=d['ArQr']
+        E[:25,:d]=table['AlQl'];E[-25:,-d:]=table['ArQr']
     freq=2*np.pi*np.fft.fftfreq(n+50,d=1/(n-1))
     return np.fft.fft(E,axis=0),freq
 
 
-def basis(n,z):
-    E,w=extension(n)
+def basis(n,z,d=8):
+    E,w=extension(n,d)
     b=(np.exp(1j*(z[:,None]+25/(n-1))*w)@E).real/len(w)
     return b-(b.sum(1,keepdims=True)-1)/n
 
 
-def solve(n):
+def solve(n,d=8,timed=False):
     import cupy as cp
-    spec,freq=extension(n)
+    spec,freq=extension(n,d)
     D,D2=[np.fft.ifft((1j*freq[:,None])**j*spec,axis=0).real[25:-25] for j in (1,2)]
     for mat in (D,D2):mat[np.diag_indices(n)]-=mat.sum(1)
     boundary=D[[0,-1]].copy();boundary[0]*=-1
@@ -78,9 +78,17 @@ def solve(n):
     A=LinearOperator(shape,matvec=lambda v:op(v.reshape((n,)*3)).ravel(),dtype=float)
     M=LinearOperator(shape,matvec=lambda v:pre(v.reshape((n,)*3)).ravel(),dtype=float)
     b=rhs.ravel();hist=[]
-    x,flag=gmres(A,b,M=M,tol=5e-11,restart=30,maxiter=300,callback=hist.append,callback_type='pr_norm')
+    def iterate():
+        hist.clear()
+        return gmres(A,b,M=M,tol=5e-11,restart=30,maxiter=300,callback=hist.append,callback_type='pr_norm')
+    timing={}
+    if timed:
+        from gpu_timing import warm_solve
+        (x,flag),samples=warm_solve(iterate)
+        timing=dict(linear_samples_seconds=samples)
+    else:x,flag=iterate()
     residual=float(cp.linalg.norm(b-A@x)/cp.linalg.norm(b))
     if flag or residual>2e-9:raise ValueError((flag,residual))
     shift=float(x.mean())
-    return cp.asnumpy(x.reshape((n,)*3)-shift),dict(residual=residual,compatibility_source_correction=shift,
+    return cp.asnumpy(x.reshape((n,)*3)-shift),dict(**timing,residual=residual,compatibility_source_correction=shift,
         load_rms=float(cp.sqrt(cp.mean(rhs[interior]**2))))

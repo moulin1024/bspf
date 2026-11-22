@@ -1,0 +1,17 @@
+{
+  "method": "MFEM",
+  "n": 185,
+  "field": "wave",
+  "nodal_relative_rms": 4.638129646936571e-11,
+  "wall_median_s": 1.369824303,
+  "gpu": "NVIDIA A100-SXM-64GB",
+  "residual": 7.161620747984248e-14,
+  "linear_samples_seconds": [
+    1.369824303,
+    1.369871576,
+    1.369758116
+  ],
+  "repeat_wall_s": 4.1415419149999995,
+  "compatibility_source_correction": 9.2050650013015e-14,
+  "setup_inclusive_wall_s": 62.76609192976304
+}

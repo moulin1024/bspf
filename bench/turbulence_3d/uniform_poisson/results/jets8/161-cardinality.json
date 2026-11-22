@@ -1,0 +1,7 @@
+{
+  "method": "jets8",
+  "n": 161,
+  "status": "failed cardinality check",
+  "cardinal_defect": 8.034826435657762e-07,
+  "cardinal_tolerance": 5e-07
+}

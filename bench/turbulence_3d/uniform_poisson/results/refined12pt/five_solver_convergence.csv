@@ -1,0 +1,311 @@
+field,method,nodes_per_axis,relative_l2
+wave,"Uniform BSPF (order 6, 12-point window)",17,0.0131388381104804
+wave,"Uniform BSPF (order 6, 12-point window)",25,0.0002249670922383117
+wave,"Uniform BSPF (order 6, 12-point window)",33,9.39428136092318e-06
+wave,"Uniform BSPF (order 6, 12-point window)",41,8.871636659173756e-07
+wave,"Uniform BSPF (order 6, 12-point window)",49,2.1201964287816277e-07
+wave,"Uniform BSPF (order 6, 12-point window)",57,7.273284707195601e-08
+wave,"Uniform BSPF (order 6, 12-point window)",65,2.8633849627503804e-08
+wave,"Uniform BSPF (order 6, 12-point window)",73,1.3035512114075815e-08
+wave,"Uniform BSPF (order 6, 12-point window)",81,3.5581753795504277e-09
+wave,"Uniform BSPF (order 6, 12-point window)",89,1.179895980753552e-09
+wave,"Uniform BSPF (order 6, 12-point window)",97,4.219755411631975e-10
+wave,"Uniform BSPF (order 6, 12-point window)",105,1.9856553351288912e-10
+wave,"Uniform BSPF (order 6, 12-point window)",113,1.3808206110310504e-10
+wave,"Uniform BSPF (order 6, 12-point window)",121,1.216493122035182e-10
+wave,"Uniform BSPF (order 6, 12-point window)",129,1.1685966109735965e-10
+wave,"Uniform BSPF (order 6, 12-point window)",137,1.132740713517976e-10
+wave,"Uniform BSPF (order 6, 12-point window)",145,1.1338129390409604e-10
+wave,"Uniform BSPF (order 6, 12-point window)",153,1.0991276432293842e-10
+wave,"Uniform BSPF (order 6, 12-point window)",161,1.0882601380996705e-10
+wave,"Uniform BSPF (order 6, 12-point window)",169,9.732898865183602e-11
+wave,"Uniform BSPF (order 6, 12-point window)",177,1.0344056918290528e-10
+wave,"Uniform BSPF (order 6, 12-point window)",185,1.0941103091377495e-10
+wave,"Uniform BSPF (order 6, 12-point window)",193,1.0085769210309374e-10
+wave,"Uniform BSPF (order 6, 12-point window)",201,1.0327721699083448e-10
+wave,"Uniform BSPF (order 6, 12-point window)",209,9.797884772470594e-11
+wave,"Uniform BSPF (order 6, 12-point window)",217,9.288349379413687e-11
+wave,"Uniform BSPF (order 6, 12-point window)",225,8.99735850230949e-11
+wave,"Uniform BSPF (order 6, 12-point window)",233,8.26429584463586e-11
+wave,"Uniform BSPF (order 6, 12-point window)",241,9.505746780549982e-11
+wave,"Uniform BSPF (order 6, 12-point window)",249,9.060364785302916e-11
+wave,"Uniform BSPF (order 6, 12-point window)",257,8.746968806158038e-11
+wave,FC-Gram (d = 6),17,1.262337355427219
+wave,FC-Gram (d = 6),25,0.1536393371188801
+wave,FC-Gram (d = 6),33,0.041846614549065374
+wave,FC-Gram (d = 6),41,0.014610278974792541
+wave,FC-Gram (d = 6),49,0.006051586345063909
+wave,FC-Gram (d = 6),57,0.002847748325082197
+wave,FC-Gram (d = 6),65,0.0014765133887853627
+wave,FC-Gram (d = 6),73,0.0008255297681318443
+wave,FC-Gram (d = 6),81,0.0004901665974740464
+wave,FC-Gram (d = 6),89,0.00030565005138569033
+wave,FC-Gram (d = 6),97,0.00019849402659119505
+wave,FC-Gram (d = 6),105,0.00013339284631730579
+wave,FC-Gram (d = 6),113,9.230065180717167e-05
+wave,FC-Gram (d = 6),121,6.549852223647393e-05
+wave,FC-Gram (d = 6),129,4.7512915144162776e-05
+wave,FC-Gram (d = 6),137,3.51395007396182e-05
+wave,FC-Gram (d = 6),145,2.6438045434806267e-05
+wave,FC-Gram (d = 6),153,2.0198150822513806e-05
+wave,FC-Gram (d = 6),161,1.5644590965217867e-05
+wave,FC-Gram (d = 6),169,1.2268968321729283e-05
+wave,FC-Gram (d = 6),177,9.73067346345679e-06
+wave,FC-Gram (d = 6),185,7.79716732251226e-06
+wave,FC-Gram (d = 6),193,6.306837529788829e-06
+wave,FC-Gram (d = 6),201,5.145567168636335e-06
+wave,FC-Gram (d = 6),209,4.2316581978684285e-06
+wave,FC-Gram (d = 6),217,3.505775340262956e-06
+wave,FC-Gram (d = 6),225,2.924301036422712e-06
+wave,FC-Gram (d = 6),233,2.4547746653929954e-06
+wave,FC-Gram (d = 6),241,2.0728909035552663e-06
+wave,FC-Gram (d = 6),249,1.7601181615479837e-06
+wave,FC-Gram (d = 6),257,1.5023090408087494e-06
+wave,MFEM (p = 8),17,0.046308600415462024
+wave,MFEM (p = 8),25,0.002294082902181633
+wave,MFEM (p = 8),33,0.000217507592819023
+wave,MFEM (p = 8),41,3.25433856359267e-05
+wave,MFEM (p = 8),49,6.695149391242674e-06
+wave,MFEM (p = 8),57,1.7332984594036796e-06
+wave,MFEM (p = 8),65,5.331360191317187e-07
+wave,MFEM (p = 8),73,1.8789756324591718e-07
+wave,MFEM (p = 8),81,7.35883608230973e-08
+wave,MFEM (p = 8),89,3.146959018525312e-08
+wave,MFEM (p = 8),97,1.4472871071478464e-08
+wave,MFEM (p = 8),105,7.076745637270098e-09
+wave,MFEM (p = 8),113,3.6463809499593493e-09
+wave,MFEM (p = 8),121,1.9658615911516128e-09
+wave,MFEM (p = 8),129,1.1025651510149485e-09
+wave,MFEM (p = 8),137,6.402669254931059e-10
+wave,MFEM (p = 8),145,3.8345584708309466e-10
+wave,MFEM (p = 8),153,2.360654696263153e-10
+wave,MFEM (p = 8),161,1.4896899282856086e-10
+wave,MFEM (p = 8),169,9.613136373123681e-11
+wave,MFEM (p = 8),177,6.330580595879424e-11
+wave,MFEM (p = 8),185,4.246717355678629e-11
+wave,MFEM (p = 8),193,2.8974401193180942e-11
+wave,MFEM (p = 8),201,2.0078443027602852e-11
+wave,MFEM (p = 8),209,1.4114782223801847e-11
+wave,MFEM (p = 8),217,1.0054899032263599e-11
+wave,MFEM (p = 8),225,7.251413779677666e-12
+wave,MFEM (p = 8),233,5.289790306507259e-12
+wave,MFEM (p = 8),241,3.900215094293187e-12
+wave,MFEM (p = 8),249,2.9045250562654783e-12
+wave,MFEM (p = 8),257,2.1833083742976855e-12
+wave,nekRS (p = 8),17,0.053873728030912164
+wave,nekRS (p = 8),25,0.002454535750096402
+wave,nekRS (p = 8),33,0.00022626226586258596
+wave,nekRS (p = 8),41,3.342104414756057e-05
+wave,nekRS (p = 8),49,6.827156790791024e-06
+wave,nekRS (p = 8),57,1.7597659532003332e-06
+wave,nekRS (p = 8),65,5.396992050769125e-07
+wave,nekRS (p = 8),73,1.8981090129797578e-07
+wave,nekRS (p = 8),81,7.422426818956924e-08
+wave,nekRS (p = 8),89,3.170466030485506e-08
+wave,nekRS (p = 8),97,1.4569185638324718e-08
+wave,nekRS (p = 8),105,7.121482168993075e-09
+wave,nekRS (p = 8),113,3.672740860086207e-09
+wave,nekRS (p = 8),121,1.992444729485515e-09
+wave,nekRS (p = 8),129,1.1509913914888616e-09
+wave,nekRS (p = 8),137,7.203654939635051e-10
+wave,nekRS (p = 8),145,5.201034785419456e-10
+wave,nekRS (p = 8),153,4.207065147127713e-10
+wave,nekRS (p = 8),161,3.542583053728439e-10
+wave,nekRS (p = 8),169,3.4751240785831535e-10
+wave,nekRS (p = 8),177,3.65284632649114e-10
+wave,nekRS (p = 8),185,3.7688316854498543e-10
+wave,nekRS (p = 8),193,3.761739428721556e-10
+wave,nekRS (p = 8),201,3.6498940938386134e-10
+wave,nekRS (p = 8),209,3.7891893945099956e-10
+wave,nekRS (p = 8),217,3.782592293121115e-10
+wave,nekRS (p = 8),225,3.4570138670955886e-10
+wave,nekRS (p = 8),233,3.2584874976580607e-10
+wave,nekRS (p = 8),241,3.195968264829867e-10
+wave,nekRS (p = 8),249,3.018988112035276e-10
+wave,nekRS (p = 8),257,3.111816267443676e-10
+wave,Chebyshev–Galerkin,17,0.013068965907388841
+wave,Chebyshev–Galerkin,25,2.152151601648369e-06
+wave,Chebyshev–Galerkin,33,4.2570454689764644e-11
+wave,Chebyshev–Galerkin,41,3.202631352354548e-12
+wave,Chebyshev–Galerkin,49,3.522340548114916e-12
+wave,Chebyshev–Galerkin,57,3.714772102447161e-12
+wave,Chebyshev–Galerkin,65,3.8790686703685455e-12
+wave,Chebyshev–Galerkin,73,4.008977019392433e-12
+wave,Chebyshev–Galerkin,81,4.107235082877807e-12
+wave,Chebyshev–Galerkin,89,4.181939417869918e-12
+wave,Chebyshev–Galerkin,97,1.4727062758504592e-12
+wave,Chebyshev–Galerkin,105,1.4826327363384965e-12
+wave,Chebyshev–Galerkin,113,1.4927072405720089e-12
+wave,Chebyshev–Galerkin,121,1.5021173215324122e-12
+wave,Chebyshev–Galerkin,129,1.5033792400890482e-12
+wave,Chebyshev–Galerkin,137,1.5093147527312388e-12
+wave,Chebyshev–Galerkin,145,1.512175051695061e-12
+wave,Chebyshev–Galerkin,153,1.5184394199237814e-12
+wave,Chebyshev–Galerkin,161,1.528040771229415e-12
+wave,Chebyshev–Galerkin,169,1.5378659647197865e-12
+wave,Chebyshev–Galerkin,177,1.5382364861939013e-12
+wave,Chebyshev–Galerkin,185,1.534957383789982e-12
+wave,Chebyshev–Galerkin,193,1.529647320650852e-12
+wave,Chebyshev–Galerkin,201,1.5305717755824111e-12
+wave,Chebyshev–Galerkin,209,1.531845696882224e-12
+wave,Chebyshev–Galerkin,217,1.5381218788939434e-12
+wave,Chebyshev–Galerkin,225,1.5394540692969522e-12
+wave,Chebyshev–Galerkin,233,1.5502342210805256e-12
+wave,Chebyshev–Galerkin,241,1.539090636398539e-12
+wave,Chebyshev–Galerkin,249,1.5359910413887659e-12
+wave,Chebyshev–Galerkin,257,1.5357675720156356e-12
+gaussian,"Uniform BSPF (order 6, 12-point window)",17,0.03010153269258567
+gaussian,"Uniform BSPF (order 6, 12-point window)",25,0.013752861558738502
+gaussian,"Uniform BSPF (order 6, 12-point window)",33,0.0073137251568233495
+gaussian,"Uniform BSPF (order 6, 12-point window)",41,0.003830550137751701
+gaussian,"Uniform BSPF (order 6, 12-point window)",49,0.0018460072861224742
+gaussian,"Uniform BSPF (order 6, 12-point window)",57,0.0008131379891028506
+gaussian,"Uniform BSPF (order 6, 12-point window)",65,0.00033866617123866414
+gaussian,"Uniform BSPF (order 6, 12-point window)",73,0.00014305660528319
+gaussian,"Uniform BSPF (order 6, 12-point window)",81,5.586162471116802e-05
+gaussian,"Uniform BSPF (order 6, 12-point window)",89,1.9164468782102263e-05
+gaussian,"Uniform BSPF (order 6, 12-point window)",97,8.271094308905194e-06
+gaussian,"Uniform BSPF (order 6, 12-point window)",105,3.0731253978438735e-06
+gaussian,"Uniform BSPF (order 6, 12-point window)",113,1.0654360125375618e-06
+gaussian,"Uniform BSPF (order 6, 12-point window)",121,4.824634249027068e-07
+gaussian,"Uniform BSPF (order 6, 12-point window)",129,2.300255966262238e-07
+gaussian,"Uniform BSPF (order 6, 12-point window)",137,9.935619945800981e-08
+gaussian,"Uniform BSPF (order 6, 12-point window)",145,4.045841489013258e-08
+gaussian,"Uniform BSPF (order 6, 12-point window)",153,1.7324366622081068e-08
+gaussian,"Uniform BSPF (order 6, 12-point window)",161,8.533951787871633e-09
+gaussian,"Uniform BSPF (order 6, 12-point window)",169,4.688187354203133e-09
+gaussian,"Uniform BSPF (order 6, 12-point window)",177,2.669028566802512e-09
+gaussian,"Uniform BSPF (order 6, 12-point window)",185,1.5445690036781844e-09
+gaussian,"Uniform BSPF (order 6, 12-point window)",193,9.191924862263716e-10
+gaussian,"Uniform BSPF (order 6, 12-point window)",201,5.822383588334671e-10
+gaussian,"Uniform BSPF (order 6, 12-point window)",209,4.1039847462052327e-10
+gaussian,"Uniform BSPF (order 6, 12-point window)",217,3.219347418037309e-10
+gaussian,"Uniform BSPF (order 6, 12-point window)",225,2.563570904691983e-10
+gaussian,"Uniform BSPF (order 6, 12-point window)",233,2.2119380411211354e-10
+gaussian,"Uniform BSPF (order 6, 12-point window)",241,2.012787733043399e-10
+gaussian,"Uniform BSPF (order 6, 12-point window)",249,1.8097213909190842e-10
+gaussian,"Uniform BSPF (order 6, 12-point window)",257,1.685477222808071e-10
+gaussian,FC-Gram (d = 6),17,1.009117212277843
+gaussian,FC-Gram (d = 6),25,0.7041368235099679
+gaussian,FC-Gram (d = 6),33,0.403615541256993
+gaussian,FC-Gram (d = 6),41,0.10941382754013175
+gaussian,FC-Gram (d = 6),49,0.05179314449284049
+gaussian,FC-Gram (d = 6),57,0.022022654936379407
+gaussian,FC-Gram (d = 6),65,0.012059175439103674
+gaussian,FC-Gram (d = 6),73,0.006176859408715957
+gaussian,FC-Gram (d = 6),81,0.0030043068209779913
+gaussian,FC-Gram (d = 6),89,0.0014927596835915544
+gaussian,FC-Gram (d = 6),97,0.000806774871619423
+gaussian,FC-Gram (d = 6),105,0.0004730280744496578
+gaussian,FC-Gram (d = 6),113,0.0002997034278368144
+gaussian,FC-Gram (d = 6),121,0.00020075366495200632
+gaussian,FC-Gram (d = 6),129,0.00013968746276356878
+gaussian,FC-Gram (d = 6),137,9.986726457537467e-05
+gaussian,FC-Gram (d = 6),145,7.290530380005967e-05
+gaussian,FC-Gram (d = 6),153,5.415029289563127e-05
+gaussian,FC-Gram (d = 6),161,4.082950237048178e-05
+gaussian,FC-Gram (d = 6),169,3.120361095491911e-05
+gaussian,FC-Gram (d = 6),177,2.414174136829029e-05
+gaussian,FC-Gram (d = 6),185,1.8890424548570636e-05
+gaussian,FC-Gram (d = 6),193,1.493658192540275e-05
+gaussian,FC-Gram (d = 6),201,1.192487555086407e-05
+gaussian,FC-Gram (d = 6),209,9.606052919652846e-06
+gaussian,FC-Gram (d = 6),217,7.803440565120636e-06
+gaussian,FC-Gram (d = 6),225,6.388751100045455e-06
+gaussian,FC-Gram (d = 6),233,5.268039722605623e-06
+gaussian,FC-Gram (d = 6),241,4.374331549622683e-06
+gaussian,FC-Gram (d = 6),249,3.6551436354760143e-06
+gaussian,FC-Gram (d = 6),257,3.07308714543289e-06
+gaussian,MFEM (p = 8),17,0.3921986817222797
+gaussian,MFEM (p = 8),25,0.28410730097609127
+gaussian,MFEM (p = 8),33,0.0634153314309848
+gaussian,MFEM (p = 8),41,0.01131962343544497
+gaussian,MFEM (p = 8),49,0.003980829063522489
+gaussian,MFEM (p = 8),57,0.002210893715096475
+gaussian,MFEM (p = 8),65,0.0011897935586268097
+gaussian,MFEM (p = 8),73,0.0007351450921151784
+gaussian,MFEM (p = 8),81,0.0004244553444032808
+gaussian,MFEM (p = 8),89,0.00024841091395504003
+gaussian,MFEM (p = 8),97,0.00014546346179528083
+gaussian,MFEM (p = 8),105,9.190100521042786e-05
+gaussian,MFEM (p = 8),113,5.5464267218422394e-05
+gaussian,MFEM (p = 8),121,3.617317250103808e-05
+gaussian,MFEM (p = 8),129,2.166991118289066e-05
+gaussian,MFEM (p = 8),137,1.3873206523880846e-05
+gaussian,MFEM (p = 8),145,9.077408810918624e-06
+gaussian,MFEM (p = 8),153,6.040235023593758e-06
+gaussian,MFEM (p = 8),161,3.918607661377785e-06
+gaussian,MFEM (p = 8),169,2.6109661895147683e-06
+gaussian,MFEM (p = 8),177,1.8048671209101477e-06
+gaussian,MFEM (p = 8),185,1.3023225130683143e-06
+gaussian,MFEM (p = 8),193,9.56464340624596e-07
+gaussian,MFEM (p = 8),201,6.735607859613207e-07
+gaussian,MFEM (p = 8),209,4.889675730878111e-07
+gaussian,MFEM (p = 8),217,3.567095418131345e-07
+gaussian,MFEM (p = 8),225,2.5901214902158214e-07
+gaussian,MFEM (p = 8),233,2.0517618054826913e-07
+gaussian,MFEM (p = 8),241,1.509567334307896e-07
+gaussian,MFEM (p = 8),249,1.0832115872357574e-07
+gaussian,MFEM (p = 8),257,8.428237025959391e-08
+gaussian,nekRS (p = 8),17,0.7239747719473483
+gaussian,nekRS (p = 8),25,0.43754257818053505
+gaussian,nekRS (p = 8),33,0.23762981320321724
+gaussian,nekRS (p = 8),41,0.07395350854569294
+gaussian,nekRS (p = 8),49,0.019931687334755487
+gaussian,nekRS (p = 8),57,0.016062565560842394
+gaussian,nekRS (p = 8),65,0.0042044719078862
+gaussian,nekRS (p = 8),73,0.0018142761152635943
+gaussian,nekRS (p = 8),81,0.0006819052503040303
+gaussian,nekRS (p = 8),89,0.00035638219892329784
+gaussian,nekRS (p = 8),97,0.00020080385247851244
+gaussian,nekRS (p = 8),105,0.00011837253843054356
+gaussian,nekRS (p = 8),113,6.96372373818574e-05
+gaussian,nekRS (p = 8),121,4.3834779964563944e-05
+gaussian,nekRS (p = 8),129,2.5638444701743363e-05
+gaussian,nekRS (p = 8),137,1.6204448067931363e-05
+gaussian,nekRS (p = 8),145,1.0429263519961531e-05
+gaussian,nekRS (p = 8),153,6.836699558013552e-06
+gaussian,nekRS (p = 8),161,4.394788801379785e-06
+gaussian,nekRS (p = 8),169,2.9096228678594357e-06
+gaussian,nekRS (p = 8),177,1.9895069167846857e-06
+gaussian,nekRS (p = 8),185,1.4231344793838802e-06
+gaussian,nekRS (p = 8),193,1.0365522880233242e-06
+gaussian,nekRS (p = 8),201,7.261499962466684e-07
+gaussian,nekRS (p = 8),209,5.23750048391606e-07
+gaussian,nekRS (p = 8),217,3.8016020468151925e-07
+gaussian,nekRS (p = 8),225,2.752517611038878e-07
+gaussian,nekRS (p = 8),233,2.162978782841891e-07
+gaussian,nekRS (p = 8),241,1.588827703157131e-07
+gaussian,nekRS (p = 8),249,1.1398488795063323e-07
+gaussian,nekRS (p = 8),257,8.831697496499553e-08
+gaussian,Chebyshev–Galerkin,17,0.034882200673518736
+gaussian,Chebyshev–Galerkin,25,0.018576249055015166
+gaussian,Chebyshev–Galerkin,33,0.011055450027846898
+gaussian,Chebyshev–Galerkin,41,0.007044975038407485
+gaussian,Chebyshev–Galerkin,49,0.004357249130558196
+gaussian,Chebyshev–Galerkin,57,0.002602710436831556
+gaussian,Chebyshev–Galerkin,65,0.0014850191754919198
+gaussian,Chebyshev–Galerkin,73,0.0008277012739950525
+gaussian,Chebyshev–Galerkin,81,0.0004365681680668139
+gaussian,Chebyshev–Galerkin,89,0.00022120882666594428
+gaussian,Chebyshev–Galerkin,97,0.00010474210997940496
+gaussian,Chebyshev–Galerkin,105,5.025863870641576e-05
+gaussian,Chebyshev–Galerkin,113,2.180652081264481e-05
+gaussian,Chebyshev–Galerkin,121,9.262936623928227e-06
+gaussian,Chebyshev–Galerkin,129,3.831646253064029e-06
+gaussian,Chebyshev–Galerkin,137,1.4688373666998917e-06
+gaussian,Chebyshev–Galerkin,145,5.481451669255337e-07
+gaussian,Chebyshev–Galerkin,153,2.011216316022523e-07
+gaussian,Chebyshev–Galerkin,161,6.702732580441704e-08
+gaussian,Chebyshev–Galerkin,169,2.2171842381201938e-08
+gaussian,Chebyshev–Galerkin,177,6.69617260794133e-09
+gaussian,Chebyshev–Galerkin,185,2.0722914112452885e-09
+gaussian,Chebyshev–Galerkin,193,6.007498616046978e-10
+gaussian,Chebyshev–Galerkin,201,1.5912636018894621e-10
+gaussian,Chebyshev–Galerkin,209,4.1874951988068717e-11
+gaussian,Chebyshev–Galerkin,217,1.1233006524475326e-11
+gaussian,Chebyshev–Galerkin,225,2.8456285367292727e-12
+gaussian,Chebyshev–Galerkin,233,1.2309887853470192e-12
+gaussian,Chebyshev–Galerkin,241,9.908994688750008e-13
+gaussian,Chebyshev–Galerkin,249,9.92983844170092e-13
+gaussian,Chebyshev–Galerkin,257,1.048041376930168e-12

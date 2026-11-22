@@ -1,0 +1,16 @@
+{
+  "n": 81,
+  "solver": "graded refinement",
+  "direct_modal": 1,
+  "load_degree": 9,
+  "metric_degree": 24,
+  "field": "wave",
+  "iterations": 35,
+  "physical_volume": 0.9200000000000002,
+  "metric_node_max_error": 6.350475700855895e-14,
+  "legendre_tail": 9.163053256434352e-18,
+  "residual": 9.671620222057374e-11,
+  "compatibility_correction": -6.918078730650702e-10,
+  "nodal_relative_rms": 6.078233830743187e-09,
+  "interpolant_relative_l2": 6.244459276890956e-09
+}

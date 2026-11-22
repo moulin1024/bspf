@@ -1,0 +1,25 @@
+{
+  "fit": "local",
+  "n": 65,
+  "factor": 2,
+  "q": 129,
+  "min_weight": -0.007777980249700627,
+  "negative_weights": 4,
+  "min_mass_eigenvalue": 0.0007289437939189533,
+  "min_stiffness_eigenvalue": -6.044130122135394e-12,
+  "field": "wave",
+  "status": "solved",
+  "audit_nodes": [
+    321,
+    449
+  ],
+  "audit_errors": [
+    0.00097338207723996,
+    0.000973343451605177
+  ],
+  "relative_l2": 0.000973343451605177,
+  "iterations": 23,
+  "residual": 3.661162800896633e-10,
+  "solve_coordinates": "nodal",
+  "compatibility_source_correction": -6.796495733357481e-12
+}

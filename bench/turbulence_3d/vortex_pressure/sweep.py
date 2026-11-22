@@ -1,4 +1,5 @@
 """Neumann convergence campaign; p has zero physical volume mean."""
+from functools import lru_cache
 import argparse
 import json
 import os
@@ -43,6 +44,7 @@ def piece(e,p,z,derivative=False):
     return a
 
 
+@lru_cache(maxsize=2)
 def axis_for(method,n):
     return HybridAxis((n-9)//2,degree=8,nodes='symmetric_qr') if method=='BSPF' else ChebyshevAxis(n)
 
@@ -58,33 +60,50 @@ def coords(x,y,z,xp):
     return xp.stack((xx,yy,zz),axis=-1)
 
 
-def cg(op,pre,b,xp):
+def cg(op,pre,b,xp,eigen_coordinates=False):
+    def project(v):
+        if eigen_coordinates:v[0,0,0]=0.
+        else:v-=v.mean()
+        return v
     dot=lambda a,b:float(xp.vdot(a,b))
-    b=b-b.mean()
-    x=xp.zeros_like(b);r=b.copy();z=pre(r);p=z.copy();rz=dot(r,z);bn=dot(b,b)**.5
+    b=project(b.copy())
+    x=xp.zeros_like(b);r=b.copy();z=project(pre(r));p=z.copy();rz=dot(r,z);bn=dot(b,b)**.5
     for it in range(1,241):
         ap=op(p);alpha=rz/dot(p,ap);x+=alpha*p;r-=alpha*ap
+        project(r)
         if dot(r,r)**.5 < 2e-11*bn:
-            true=dot(b-op(x),b-op(x))**.5/bn
+            defect=b-op(x)
+            true=dot(defect,defect)**.5/bn
             if true<8e-10:return x,it,true
-        z=pre(r);rz1=dot(r,z);p=z+(rz1/rz)*p;rz=rz1
-    raise ValueError(('PCG failed',it,dot(r,r)**.5/bn))
+            r=project(defect);z=project(pre(r));p=z.copy();rz=dot(r,z)
+            continue
+        z=project(pre(r));rz1=dot(r,z);p=z+(rz1/rz)*p;rz=rz1
+    raise ValueError(('PCG failed',it,float(xp.linalg.norm(b-op(x)))/bn))
 
 
-def galerkin(method,n,e,p):
+def galerkin(method,n,e,p,*,axis=None,rule=None,modal_retry=False,timed=False,accelerated=False):
     import cupy as cp
+    if accelerated:
+        if method!='Chebyshev' or axis is not None or rule is not None or field_name() not in ('wave_mms','gaussian_mms'):
+            raise ValueError('Accelerated Chebyshev requires the native MMS basis and quadrature')
+        path=str(ROOT/'uniform_poisson')
+        if path not in sys.path:
+            sys.path.insert(0,path)
+        from chebyshev_moments import run
+        return run(n,field=field_name().split('_')[0],timed=timed)
     if method=='Reference':
         z,w=gauss(p+4,e);B=piece(e,p,z);D=piece(e,p,z,True)
     else:
-        z,w=gauss(max(90,int(np.ceil(n*1.5))))
-        B,D=axis_for(method,n).evaluate(z,1)
+        z,w=gauss(max(90,int(np.ceil(n*1.5)))) if rule is None else rule
+        B,D=(axis if axis is not None else axis_for(method,n)).evaluate(z,1)
     lam,V=eigh(D.T@(w[:,None]*D),B.T@(w[:,None]*B))
     denom=lam[:,None,None]+lam[None,:,None]+lam[None,None,:]
     denom[0,0,0]=np.inf
     invden=cp.asarray(1/denom);V=cp.asarray(V)
     B,D=cp.asarray(B),cp.asarray(D);q=len(z);z=cp.asarray(z);w=cp.asarray(w)
-    G=cp.empty((6,q,q,q)); flux=cp.empty((3,q,q,q));wt=cp.empty((q,q,q))
+    G=cp.empty((6,q,q,q));wt=cp.empty((q,q,q))
     mixed=field_name()!='vortex_pressure'
+    flux=None if mixed else cp.empty((3,q,q,q))
     sample=None if mixed else kernel_sampler(np.load(DATA)['eddies'])
     for start in range(0,q,4):
         sl=slice(start,start+4)
@@ -106,13 +125,41 @@ def galerkin(method,n,e,p):
         b,correction=Field(name=field_name()).weak_load(z,w,B)
     else:b=project(flux)
     del flux
+    @cp.fuse()
+    def metric_row(a,b,c,x,y,z):
+        return a*x+b*y+c*z
     def op(u):
         x,y,z=(T(u,m) for m in mats)
+        # Project each flux as soon as it is available on large audit-quality grids.
+        if q > 700:
+            return project(metric_row(G[i],G[j],G[k],x,y,z)
+                           for i,j,k in ((0,1,2),(1,3,4),(2,4,5)))
         return project((G[0]*x+G[1]*y+G[2]*z,G[1]*x+G[3]*y+G[4]*z,G[2]*x+G[4]*y+G[5]*z))
     def pre(r):return T(T(r,(V.T,)*3)*invden,(V,)*3)
-    u,it,res=cg(op,pre,b,cp)
+    coordinates='nodal'
+    try:
+        if timed:
+            from gpu_timing import warm_solve
+            (u,it,res),samples=warm_solve(lambda: cg(op,pre,b,cp))
+        else:u,it,res=cg(op,pre,b,cp)
+    except ValueError:
+        if not mixed or (method!='BSPF' and not modal_retry):raise
+        # Solve the same Galerkin equations in the mass-orthonormal eigenbasis.
+        # This avoids amplifying roundoff in the tensor product of nodal factors.
+        bm=B@V;dm=D@V
+        mats=((dm,bm,bm),(bm,dm,bm),(bm,bm,dm))
+        rhs,correction=Field(name=field_name()).weak_load(z,w,bm,trace=V[[0,-1]])
+        coeff,it,res=cg(op,lambda r:r*invden,rhs,cp,eigen_coordinates=True)
+        u=T(coeff,(V,)*3)
+        coordinates='mass-orthonormal eigenbasis'
+        if modal_retry:
+            mats=((D,B,B),(B,D,B),(B,B,D))
+            res=float(cp.linalg.norm(b-op(u))/cp.linalg.norm(b))
+            if res>=8e-10:
+                raise ValueError(('PCG failed nodal residual check after modal solve',res))
     u-=(wt*T(u,(B,)*3)).sum()/wt.sum()
-    info=dict(iterations=it,residual=res)
+    info=dict(iterations=it,residual=res,solve_coordinates=coordinates)
+    if timed:info["linear_samples_seconds"]=samples
     if mixed:info["compatibility_source_correction"]=correction
     return cp.asnumpy(u),info
 

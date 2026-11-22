@@ -1,0 +1,14 @@
+{
+  "n": 177,
+  "load_degree": -15,
+  "metric_degree": 20,
+  "field": "gaussian",
+  "iterations": 26,
+  "physical_volume": 0.920000000000002,
+  "metric_node_max_error": 1.2648548874949483e-11,
+  "legendre_tail": 2.09059481500552e-17,
+  "residual": 6.483887518110409e-13,
+  "compatibility_correction": 2.0214597692607e-06,
+  "nodal_relative_rms": 6.88689515095976e-07,
+  "interpolant_relative_l2": 7.1035280061324e-07
+}

@@ -1,0 +1,20 @@
+{
+  "stiffness_apply_s": 0.0040016997023485604,
+  "mass_apply_s": 0.00010776965063996613,
+  "consistent_mass_solve_cold_s": 0.003054810600588098,
+  "consistent_mass_cold_iterations": 4.0,
+  "lf4_step_consistent_s": 0.013860244251554832,
+  "lf4_consistent_warm_iterations": 4.0,
+  "method": "BSPF",
+  "n": 65,
+  "dofs": 274625,
+  "lambda_max": 996984.6778590167,
+  "lambda_h2": 243.404462367924,
+  "lf2_critical_dt": 0.0020030221584469094,
+  "lf4_critical_dt": 0.003469336147116325,
+  "lanczos_iterations": 15,
+  "gpu": "NVIDIA A100-SXM-64GB",
+  "node": "lrdn3167.leonardo.local",
+  "job": "65116051",
+  "repeats": 20
+}

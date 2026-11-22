@@ -1,0 +1,15 @@
+{
+  "n": 129,
+  "direct_modal": 1,
+  "load_degree": 9,
+  "metric_degree": 24,
+  "field": "linear",
+  "iterations": 26,
+  "physical_volume": 0.9199999999999982,
+  "metric_node_max_error": 7.704947790898586e-14,
+  "legendre_tail": 1.5075019581421523e-17,
+  "residual": 7.017774331845614e-13,
+  "compatibility_correction": -2.1646332069797593e-15,
+  "nodal_relative_rms": 4.694382885350161e-14,
+  "interpolant_relative_l2": 4.7264901224740344e-14
+}

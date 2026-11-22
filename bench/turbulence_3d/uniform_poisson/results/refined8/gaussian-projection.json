@@ -1,0 +1,20 @@
+[
+  {
+    "n": 177,
+    "preset": "refined8",
+    "mass_relative_residual": 6.4265283829937384e-15,
+    "audit_errors": [
+      1.9819346568028736e-07,
+      1.977704467523894e-07
+    ]
+  },
+  {
+    "n": 257,
+    "preset": "refined8",
+    "mass_relative_residual": 6.49396377964692e-15,
+    "audit_errors": [
+      1.1612869763705006e-09,
+      1.182385088705807e-09
+    ]
+  }
+]

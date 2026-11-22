@@ -1,0 +1,18 @@
+{
+  "method": "Chebyshev",
+  "n": 169,
+  "field": "gaussian",
+  "nodal_relative_rms": 2.2895594108733975e-08,
+  "wall_median_s": 0.4415766131132841,
+  "gpu": "NVIDIA A100-SXM-64GB",
+  "iterations": 20,
+  "residual": 1.6859860359192438e-11,
+  "solve_coordinates": "nodal",
+  "linear_samples_seconds": [
+    0.4415766131132841,
+    0.4409923478960991,
+    0.44183037616312504
+  ],
+  "compatibility_source_correction": -8.63402043097586e-14,
+  "setup_inclusive_wall_s": 0.8891683276742697
+}

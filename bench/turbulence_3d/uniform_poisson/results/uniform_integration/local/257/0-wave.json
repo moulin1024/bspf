@@ -1,0 +1,13 @@
+{
+  "fit": "local",
+  "n": 257,
+  "factor": 0,
+  "q": 257,
+  "min_weight": -0.015535471672136762,
+  "negative_weights": 8,
+  "min_mass_eigenvalue": -0.015535471672138547,
+  "min_stiffness_eigenvalue": -1778.273537247617,
+  "field": "wave",
+  "status": "indefinite",
+  "negative_mass_modes": 8
+}

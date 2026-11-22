@@ -1,0 +1,16 @@
+BSPF 65 gaussian --integrator lf4 --operator-cost 20
+BSPF 97 gaussian --integrator lf4 --operator-cost 20
+BSPF 129 gaussian --integrator lf4 --operator-cost 20
+BSPF 161 gaussian --integrator lf4 --operator-cost 20
+BSPF 177 gaussian --integrator lf4 --operator-cost 20
+BSPF 193 gaussian --integrator lf4 --operator-cost 20
+BSPF 225 gaussian --integrator lf4 --operator-cost 20
+BSPF 257 gaussian --integrator lf4 --operator-cost 20
+Chebyshev 65 gaussian --integrator lf4 --operator-cost 20
+Chebyshev 97 gaussian --integrator lf4 --operator-cost 20
+Chebyshev 129 gaussian --integrator lf4 --operator-cost 20
+Chebyshev 161 gaussian --integrator lf4 --operator-cost 20
+Chebyshev 177 gaussian --integrator lf4 --operator-cost 20
+Chebyshev 193 gaussian --integrator lf4 --operator-cost 20
+Chebyshev 225 gaussian --integrator lf4 --operator-cost 20
+Chebyshev 257 gaussian --integrator lf4 --operator-cost 20

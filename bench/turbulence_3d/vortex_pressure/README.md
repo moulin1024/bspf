@@ -86,3 +86,31 @@ and again with `PRESSURE_MMS=gaussian`. Audit each job with
 `audit.slurm OUTPUT_DIRECTORY JOB_DIRECTORY`, then run
 `plot_sweep.py OUTPUT_DIRECTORY`. The wave_mms and gaussian_mms
 directories contain the corresponding definitions and convergence results.
+
+### Matched 17–257 sweep
+
+Both manufactured fields use the same 31 grids, with N = 8e + 1 nodes
+per axis for e = 2 through 32. On Leonardo, submit from the repo root:
+
+```bash
+d=bench/turbulence_3d/vortex_pressure
+out="$PWD/bench/turbulence_3d/evidence/pressure_matched31"
+sbatch "$d/matched.slurm" "$out"
+```
+
+The array skips saved cases and writes a mean-zero pressure and solver
+diagnostics for each field, method, and resolution. After all 310 cases
+are present, audit and plot each field:
+
+```bash
+for field in wave_mms gaussian_mms; do
+    sbatch --wait --qos=boost_qos_lprod --time=01:00:00 "$d/audit.slurm" --matched "$d/$field" "$out/$field"
+    python "$d/plot_sweep.py" "$d/$field"
+done
+```
+
+At each N, all five pressures are evaluated against the analytic pressure
+on the same two independent tensor Gauss grids. The quadrature panels
+align with the finite element boundaries. The results record the Gauss
+order per panel and number of panels per axis for each audit. The CSV
+and figure use the finer of the two audits.
