@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "bspf/grid.hpp"
 
+#include <algorithm>
+#include <functional>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -15,7 +18,12 @@ using Index = Eigen::Index;
 
 Eigen::Index element_count(const Shape& shape) {
     Eigen::Index count = 1;
-    for (Eigen::Index s : shape) count *= s;
+    for (Eigen::Index s : shape) {
+        if (s < 0) throw std::invalid_argument("negative field extent");
+        if (s && count > std::numeric_limits<Eigen::Index>::max() / s)
+            throw std::overflow_error("field size overflows Eigen::Index");
+        count *= s;
+    }
     return count;
 }
 
@@ -38,6 +46,28 @@ void apply_along(const Op& op, const FieldView& in, double* out, int axis, const
     }
     // Keep scratch storage across slabs; it belongs to this call, not the op.
     Op::Workspace workspace;
+    // With only a few trailing components, combine adjacent slabs. This lets
+    // short strided lines share one spline product and one pair of FFTs.
+    const Index slabs_per_block = std::min(before, op.block_size() / after);
+    if (slabs_per_block > 1 && !jets && op.multiplier_.size() && !op.defers_modes()) {
+        for (Index first = 0; first < before; first += slabs_per_block) {
+            const Index slabs = std::min(before - first, slabs_per_block);
+            workspace.x.resize(n, slabs * after);
+            for (Index s = 0; s < slabs; ++s) {
+                const double* src = in.data + (first + s) * n * after;
+                workspace.x.middleCols(s * after, after) = Eigen::Map<const Op::Block>(src, n, after);
+            }
+            op.compute(workspace.x, workspace.y, nullptr, workspace);
+            for (Index s = 0; s < slabs; ++s) {
+                double* dst = out + (first + s) * P * after;
+                Eigen::Map<Op::Block> slab(dst, P, after);
+                const auto block = workspace.y.middleCols(s * after, after);
+                if (accumulate) slab += block;
+                else slab = block;
+            }
+        }
+        return;
+    }
     // Each slab of `after` interleaved lines is one GEMM (or one batched FFT).
     for (Eigen::Index l = 0; l < before; ++l) {
         const LinesView g{jets ? jets + l * J * after : nullptr, after, 1, after};
@@ -59,7 +89,7 @@ Field apply_along(const Op& op, const FieldView& in, int axis, const double* jet
 struct Grid::Cache {
     std::mutex mutex;
     // Derivative ops are kept for the grid's lifetime (references are handed out).
-    std::map<std::pair<int, int>, std::unique_ptr<Op>> derivatives;
+    std::map<std::pair<int, int>, std::unique_ptr<Op>> derivatives, primitives;
     // Evaluation (kind 0) and quadrature (kind 1) ops by axis, order and
     // coordinates; bounded, since probe points may change from call to call.
     using Key = std::tuple<int, int, int, std::vector<double>>;
@@ -107,7 +137,7 @@ std::shared_ptr<const Op> Grid::cached_op(int kind, int axis, int order, std::ve
 }
 
 Grid::Grid(std::vector<Line> lines) : lines_(std::move(lines)), cache_(std::make_shared<Cache>()) {
-    if (lines_.empty() || lines_.size() > 3) throw std::invalid_argument("provide one to three lines");
+    if (lines_.empty() || lines_.size() > 4) throw std::invalid_argument("provide one to four lines");
 }
 
 const Line& Grid::line(int axis) const {
@@ -127,42 +157,99 @@ const Op& Grid::derivative(int axis, int order) const {
                    [&] { return std::make_unique<Op>(l.derivative(order)); });
 }
 
-void Grid::check(const FieldView& f) const {
-    bool ok = f.shape.size() >= lines_.size();
-    for (int i = 0; ok && i < dimension(); ++i) ok = f.shape[i] == lines_[i].size();
-    if (!ok) {
-        std::string expected;
-        for (const Line& l : lines_) expected += (expected.empty() ? "" : ", ") + std::to_string(l.size());
-        throw std::invalid_argument("expected leading spatial shape (" + expected + ")");
-    }
+const Op& Grid::primitive(int axis, int order) const {
+    const Line& l = line(axis);
+    return *cached(cache_->mutex, cache_->primitives, {axis, order},
+                   [&] { return std::make_unique<Op>(l.primitive(order)); });
 }
 
 namespace {
 
-Field copy(const FieldView& f) {
-    Field out;
-    out.shape = f.shape;
-    out.data.assign(f.data, f.data + element_count(f.shape));
-    return out;
+void check_field(const Grid& grid, const FieldView& f) {
+    bool ok = f.shape.size() >= static_cast<size_t>(grid.dimension());
+    for (int i = 0; ok && i < grid.dimension(); ++i) ok = f.shape[i] == grid.line(i).size();
+    if (!ok) {
+        std::string expected;
+        for (const auto size : grid.shape()) expected += (expected.empty() ? "" : ", ") + std::to_string(size);
+        throw std::invalid_argument("expected leading spatial shape (" + expected + ")");
+    }
+}
+
+enum class Operation { derivative, primitive };
+
+Eigen::Index check_orders(const Grid& grid, const FieldView& f, const std::vector<int>& orders, Operation op) {
+    check_field(grid, f);
+    if (orders.size() != static_cast<size_t>(grid.dimension()))
+        throw std::invalid_argument("orders must have one entry per spatial axis");
+    for (int k : orders) {
+        if (k < 0) throw std::invalid_argument("axis orders must be nonnegative");
+        if (op == Operation::primitive && k > 4) throw std::invalid_argument("integral orders must be in [0,4]");
+    }
+    const auto count = element_count(f.shape);
+    if (count && !f.data) throw std::invalid_argument("missing field samples");
+    return count;
+}
+
+void apply_axes(const Grid& grid, FieldView input, const std::vector<int>& orders,
+                std::span<double> output, Operation op) {
+    if (output.empty()) return;
+    if (input.data != output.data()) {
+        const std::less<const double*> less;
+        if (less(input.data, output.data() + output.size()) && less(output.data(), input.data + output.size()))
+            throw std::invalid_argument("input and output partially overlap");
+    }
+    for (int axis = 0; axis < grid.dimension(); ++axis) {
+        if (orders[axis] == 0) continue;
+        const Op& axis_op = op == Operation::derivative ? grid.derivative(axis, orders[axis])
+                                                        : grid.primitive(axis, orders[axis]);
+        apply_along(axis_op, input, output.data(), axis);
+        // Each block gathers complete independent lines before writing them.
+        // Subsequent axis operations can therefore use this same field in-place.
+        input.data = output.data();
+    }
+    if (input.data != output.data()) std::copy_n(input.data, output.size(), output.data());
+}
+
+void transform_into(const Grid& grid, const FieldView& f, const std::vector<int>& orders,
+                    std::span<double> output, Operation op) {
+    const auto count = check_orders(grid, f, orders, op);
+    if (output.size() != static_cast<size_t>(count)) throw std::invalid_argument("wrong output size");
+    apply_axes(grid, f, orders, output, op);
+}
+
+Field transform(const Grid& grid, const FieldView& f, const std::vector<int>& orders, Operation op) {
+    const auto count = check_orders(grid, f, orders, op);
+    Field result{f.shape, std::vector<double>(static_cast<size_t>(count))};
+    apply_axes(grid, f, orders, result.data, op);
+    return result;
 }
 
 }  // namespace
 
+Field differentiate(const Grid& grid, const FieldView& f, const std::vector<int>& orders) {
+    return transform(grid, f, orders, Operation::derivative);
+}
+
+void differentiate_into(const Grid& grid, const FieldView& f, const std::vector<int>& orders,
+                        std::span<double> output) {
+    transform_into(grid, f, orders, output, Operation::derivative);
+}
+
+Field integrate(const Grid& grid, const FieldView& f, const std::vector<int>& orders) {
+    return transform(grid, f, orders, Operation::primitive);
+}
+
+void integrate_into(const Grid& grid, const FieldView& f, const std::vector<int>& orders,
+                    std::span<double> output) {
+    transform_into(grid, f, orders, output, Operation::primitive);
+}
+
 Field Grid::partial(const FieldView& f, const std::vector<int>& orders) const {
-    check(f);
-    if (static_cast<int>(orders.size()) != dimension()) throw std::invalid_argument("orders must have one entry per spatial axis");
-    for (int k : orders)
-        if (k < 0) throw std::invalid_argument("derivative orders must be nonnegative");
-    std::optional<Field> result;
-    for (int axis = 0; axis < dimension(); ++axis) {
-        if (!orders[axis]) continue;
-        result = apply_along(derivative(axis, orders[axis]), result ? result->view() : f, axis);
-    }
-    return result ? std::move(*result) : copy(f);
+    return differentiate(*this, f, orders);
 }
 
 Field Grid::laplacian(const FieldView& f) const {
-    check(f);
+    check_field(*this, f);
     Field out;
     out.shape = f.shape;
     out.data.resize(static_cast<size_t>(element_count(f.shape)));
@@ -248,7 +335,7 @@ Field extend_along(const FieldView& in, int axis, const Matrix& e) {
 }  // namespace
 
 Field Grid::weak_laplacian(const FieldView& f, const FieldView* wall_values) const {
-    check(f);
+    check_field(*this, f);
     if (wall_values && wall_values->shape != f.shape) throw std::invalid_argument("wall_values must have the field's shape");
     const int dim = dimension();
     for (int a = 0; a < dim; ++a) galerkin(a);  // build outside the loops
@@ -312,7 +399,7 @@ Field Grid::weak_laplacian(const FieldView& f, const FieldView* wall_values) con
 
 Field Grid::interpolate(const FieldView& f, const std::vector<Vector>& coordinates,
                         const std::vector<int>& derivatives) const {
-    check(f);
+    check_field(*this, f);
     if (static_cast<int>(coordinates.size()) != dimension()) throw std::invalid_argument("provide one coordinate vector per spatial axis");
     if (!derivatives.empty() && static_cast<int>(derivatives.size()) != dimension())
         throw std::invalid_argument("derivatives must have one entry per spatial axis");
@@ -333,7 +420,7 @@ Field Grid::integrate(const FieldView& f) const {
 }
 
 Field Grid::integrate(const FieldView& f, const std::vector<std::pair<double, double>>& bounds) const {
-    check(f);
+    check_field(*this, f);
     if (static_cast<int>(bounds.size()) != dimension()) throw std::invalid_argument("provide one (a, b) pair per spatial axis");
     std::optional<Field> result;
     // Innermost axis first: each step shrinks the data before the next one.

@@ -7,7 +7,6 @@
 #include <complex>
 #include <algorithm>
 #include <limits>
-#include <map>
 #include <mutex>
 #include <random>
 
@@ -27,104 +26,28 @@ using cd = std::complex<double>;
 using Index = Eigen::Index;
 using ComplexVector = Eigen::VectorXcd;
 
-using ComplexMatrix = Eigen::MatrixXcd;
-
-// Batched complex FFTs of fixed length over the columns of (n, m) matrices.
-// Plans are made once per batch size under FFTW's planner mutex; execution on
-// new arrays is thread-safe.
-class ComplexFFT {
+// Setup evaluates trigonometric rows by transforming one folded spectrum at a time.
+class ForwardFFT {
 public:
-    explicit ComplexFFT(int n) : n_(n) {}
-    ~ComplexFFT() {
+    explicit ForwardFFT(Index n) : input(n), output(n) {
         std::lock_guard<std::mutex> lock(detail::planner_mutex());
-        for (auto& entry : plans_) {
-            fftw_destroy_plan(entry.second.first);
-            fftw_destroy_plan(entry.second.second);
-        }
+        plan_ = fftw_plan_dft_1d(static_cast<int>(n), reinterpret_cast<fftw_complex*>(input.data()),
+                                 reinterpret_cast<fftw_complex*>(output.data()), FFTW_FORWARD,
+                                 FFTW_ESTIMATE | FFTW_UNALIGNED);
+        if (!plan_) throw std::runtime_error("FFTW planning failed");
     }
-    ComplexFFT(const ComplexFFT&) = delete;
-    ComplexFFT& operator=(const ComplexFFT&) = delete;
+    ~ForwardFFT() {
+        std::lock_guard<std::mutex> lock(detail::planner_mutex());
+        fftw_destroy_plan(plan_);
+    }
+    ForwardFFT(const ForwardFFT&) = delete;
+    ForwardFFT& operator=(const ForwardFFT&) = delete;
 
-    // sum_j x_j exp(-+ 2 pi i j k / n) per column, unnormalized.
-    ComplexMatrix forward(const ComplexMatrix& x) const { return run(true, x); }
-    ComplexMatrix backward(const ComplexMatrix& x) const { return run(false, x); }
+    void execute() const { fftw_execute(plan_); }
+    ComplexVector input, output;
 
 private:
-    ComplexMatrix run(bool forward, const ComplexMatrix& x) const {
-        ComplexMatrix in = x, out(n_, x.cols());
-        if (x.cols() == 0) return out;
-        const auto plan = plans(x.cols());
-        fftw_execute_dft(forward ? plan.first : plan.second, reinterpret_cast<fftw_complex*>(in.data()),
-                         reinterpret_cast<fftw_complex*>(out.data()));
-        return out;
-    }
-    std::pair<fftw_plan, fftw_plan> plans(Index m) const {
-        std::lock_guard<std::mutex> own(mutex_);
-        auto it = plans_.find(m);
-        if (it != plans_.end()) return it->second;
-        std::lock_guard<std::mutex> lock(detail::planner_mutex());
-        const int n = n_, howmany = static_cast<int>(m);
-        fftw_complex* a = fftw_alloc_complex(static_cast<size_t>(n) * m);
-        fftw_complex* b = fftw_alloc_complex(static_cast<size_t>(n) * m);
-        const unsigned flags = FFTW_ESTIMATE | FFTW_UNALIGNED;
-        fftw_plan f = fftw_plan_many_dft(1, &n, howmany, a, nullptr, 1, n, b, nullptr, 1, n, FFTW_FORWARD, flags);
-        fftw_plan g = fftw_plan_many_dft(1, &n, howmany, a, nullptr, 1, n, b, nullptr, 1, n, FFTW_BACKWARD, flags);
-        fftw_free(a);
-        fftw_free(b);
-        if (!f || !g) throw std::runtime_error("FFTW planning failed");
-        return plans_.emplace(m, std::make_pair(f, g)).first->second;
-    }
-    int n_;
-    mutable std::mutex mutex_;
-    mutable std::map<Index, std::pair<fftw_plan, fftw_plan>> plans_;
-};
-
-// Batched real FFTs (r2c / c2r, unnormalized) over the columns of (n, m) matrices.
-class RealFFT {
-public:
-    explicit RealFFT(int n) : n_(n) {}
-    ~RealFFT() {
-        std::lock_guard<std::mutex> lock(detail::planner_mutex());
-        for (auto& entry : plans_) {
-            fftw_destroy_plan(entry.second.first);
-            fftw_destroy_plan(entry.second.second);
-        }
-    }
-    RealFFT(const RealFFT&) = delete;
-    RealFFT& operator=(const RealFFT&) = delete;
-
-    ComplexMatrix forward(const Matrix& x) const {
-        ComplexMatrix out(n_ / 2 + 1, x.cols());
-        if (x.cols()) fftw_execute_dft_r2c(plans(x.cols()).first, const_cast<double*>(x.data()),
-                                           reinterpret_cast<fftw_complex*>(out.data()));
-        return out;
-    }
-    Matrix backward(ComplexMatrix x) const {  // overwrites its own copy
-        Matrix out(n_, x.cols());
-        if (x.cols()) fftw_execute_dft_c2r(plans(x.cols()).second, reinterpret_cast<fftw_complex*>(x.data()), out.data());
-        return out;
-    }
-
-private:
-    std::pair<fftw_plan, fftw_plan> plans(Index m) const {
-        std::lock_guard<std::mutex> own(mutex_);
-        auto it = plans_.find(m);
-        if (it != plans_.end()) return it->second;
-        std::lock_guard<std::mutex> lock(detail::planner_mutex());
-        const int n = n_, h = n / 2 + 1, howmany = static_cast<int>(m);
-        double* a = fftw_alloc_real(static_cast<size_t>(n) * m);
-        fftw_complex* b = fftw_alloc_complex(static_cast<size_t>(h) * m);
-        const unsigned flags = FFTW_ESTIMATE | FFTW_UNALIGNED;
-        fftw_plan f = fftw_plan_many_dft_r2c(1, &n, howmany, a, nullptr, 1, n, b, nullptr, 1, h, flags);
-        fftw_plan g = fftw_plan_many_dft_c2r(1, &n, howmany, b, nullptr, 1, h, a, nullptr, 1, n, flags | FFTW_DESTROY_INPUT);
-        fftw_free(a);
-        fftw_free(b);
-        if (!f || !g) throw std::runtime_error("FFTW planning failed");
-        return plans_.emplace(m, std::make_pair(f, g)).first->second;
-    }
-    int n_;
-    mutable std::mutex mutex_;
-    mutable std::map<Index, std::pair<fftw_plan, fftw_plan>> plans_;
+    fftw_plan plan_;
 };
 
 #ifdef BSPF_HAVE_CBLAS
@@ -167,12 +90,9 @@ void gauss_legendre(int q, Vector& nodes, Vector& weights) {
 
 struct GalerkinLine::Data {
     Line line;
-    Index n = 0, K = 0, nb = 0, q = 0, p = 0;
+    Index n = 0, nb = 0, q = 0, p = 0;
     double dx = 0.0;
-    std::vector<double> rho;   // weights of the extended frequencies m = -K..K
-    std::vector<double> omega; // their angular frequencies
-    std::unique_ptr<ComplexFFT> fft_n;   // setup only
-    std::unique_ptr<RealFFT> real_fft;
+    detail::FFT real_fft;
     // Quadrature of the setup products: Q Gauss points per sample cell at fixed
     // offsets s_q (so the trigonometric part is a circulant map, applied by FFT),
     // and cells that contain a knot split at the knots (direct "extra" points).
@@ -194,9 +114,8 @@ struct GalerkinLine::Data {
     Matrix basis_second;       // B'' at the grid (N, n_basis)
     Matrix P, Qt;              // W - (D_strong)_I ~ P Qt, (N - 2, s) and (s, N)
     double amplification = 0;  // max |F|: rough samples' rounding is amplified by this
-    std::vector<Index> fold;   // extended frequency index -> FFT bin
 
-    explicit Data(const Line& l) : line(l) {}
+    explicit Data(const Line& l) : line(l), real_fft(l.size()) {}
 
     // c = F u: the constrained fit with estimated jets, kept as separate factors.
     Matrix fit(const Matrix& u) const {
@@ -224,10 +143,10 @@ struct GalerkinLine::Data {
     Matrix evaluate(const Matrix& u, int k) const {
         const Matrix c = fit(u);
         const Matrix r = u - line.basis() * c;
-        const ComplexMatrix R = real_fft->forward(r);
+        const ComplexMatrix R = real_fft.forward(r);
         Matrix result(points.size(), u.cols());
         for (Index qi = 0; qi < quadrature; ++qi) {
-            Matrix v = real_fft->backward(shift[k][qi].asDiagonal() * R);
+            Matrix v = real_fft.backward(shift[k][qi].asDiagonal() * R);
             v.noalias() += spline_at[k][qi] * c;
             for (Index j = 0; j < n; ++j)
                 if (sample_rows[qi][j] >= 0) result.row(sample_rows[qi][j]) = v.row(j);
@@ -249,9 +168,9 @@ struct GalerkinLine::Data {
                 if (sample_rows[qi][j] >= 0)
                     v.row(j) = cell_weights[qi](j) * values.row(sample_rows[qi][j]);
             spline.noalias() += spline_at[k][qi].transpose() * v;
-            adjoint += shift[k][qi].conjugate().asDiagonal() * real_fft->forward(v);
+            adjoint += shift[k][qi].conjugate().asDiagonal() * real_fft.forward(v);
         }
-        Matrix t = real_fft->backward(std::move(adjoint));
+        Matrix t = real_fft.backward(std::move(adjoint));
         if (extra_weights.size()) {
             const Matrix v = extra_weights.asDiagonal() * values.bottomRows(extra_weights.size());
             t.noalias() += extra_trig[k].transpose() * v;
@@ -273,17 +192,17 @@ struct GalerkinLine::Data {
         const Matrix c = fit(u);
         Matrix r = u;
         r.noalias() -= line.basis() * c;
-        const ComplexMatrix R = real_fft->forward(r);
+        const ComplexMatrix R = real_fft.forward(r);
         ComplexMatrix adjoint = ComplexMatrix::Zero(R.rows(), m);
         Matrix spline = Matrix::Zero(nb, m);
         for (Index q0 = 0; q0 < quadrature; ++q0) {
-            Matrix v = real_fft->backward(shift[k][q0].asDiagonal() * R);  // T_k r at x_j + s dx
+            Matrix v = real_fft.backward(shift[k][q0].asDiagonal() * R);  // T_k r at x_j + s dx
             v.noalias() += spline_at[k][q0] * c;
             v = cell_weights[q0].asDiagonal() * v;
             spline.noalias() += spline_at[k][q0].transpose() * v;
-            adjoint += shift[k][q0].conjugate().asDiagonal() * real_fft->forward(v);
+            adjoint += shift[k][q0].conjugate().asDiagonal() * real_fft.forward(v);
         }
-        Matrix t = real_fft->backward(std::move(adjoint));
+        Matrix t = real_fft.backward(std::move(adjoint));
         if (extra_weights.size()) {
             Matrix v = extra_trig[k] * r;
             v.noalias() += extra_spline[k] * c;
@@ -334,9 +253,9 @@ struct GalerkinLine::Data {
 
     // The periodic spectral second derivative irfft(-w^2 rfft(u)) (N, m): symmetric circulant.
     Matrix periodic(const Matrix& u) const {
-        ComplexMatrix R = real_fft->forward(u);
+        ComplexMatrix R = real_fft.forward(u);
         R = periodic_multiplier.asDiagonal() * R;
-        return real_fft->backward(std::move(R));
+        return real_fft.backward(std::move(R));
     }
 
     // The strong (collocation) BSPF second derivative D u = B'' c + D_per r, with
@@ -404,26 +323,11 @@ GalerkinLine::GalerkinLine(const Line& line, const GalerkinOptions& options) {
     if (n < 4) throw std::invalid_argument("the Galerkin line needs at least 4 points");
     if (options.quadrature_order < 4) throw std::invalid_argument("quadrature_order must be at least 4");
     d->n = n;
-    d->K = n / 2;
     d->nb = line.n_basis();
     d->q = line.constraint_order();
     d->p = line.boundary_points();
     d->dx = line.spacing();
     const double x0 = line.x()(0), length = line.x()(n - 1) - x0;
-    const Index K = d->K, F = 2 * K + 1;
-
-    // Extended frequencies m = -K..K; for even N the Nyquist term R cos(...) is
-    // split evenly over m = +-N/2, as the real part of the full sum gives.
-    d->rho.assign(F, 1.0);
-    d->omega.resize(F);
-    for (Index m = -K; m <= K; ++m) d->omega[m + K] = 2 * M_PI * static_cast<double>(m) / (n * d->dx);
-    if (n % 2 == 0) d->rho[0] = d->rho[F - 1] = 0.5;
-    d->fold.resize(F);
-    for (Index m = -K; m <= K; ++m) d->fold[m + K] = ((m % n) + n) % n;
-
-    d->fft_n = std::make_unique<ComplexFFT>(static_cast<int>(n));
-    d->real_fft = std::make_unique<RealFFT>(static_cast<int>(n));
-
     // Quadrature for the setup products. Cells [x_j, x_{j+1}] holding a knot are
     // split there (the spline pieces have kinks); all others use 16 Gauss points
     // at common offsets, so their trigonometric values come from one FFT pair each.
@@ -503,13 +407,25 @@ GalerkinLine::GalerkinLine(const Line& line, const GalerkinOptions& options) {
     for (int k = 0; k <= 1; ++k) {
         d->extra_spline[k] = basis_matrix(t, extra, static_cast<int>(degree), k);
         d->extra_trig[k].resize(extra.size(), n);
-        for (Index i = 0; i < extra.size(); ++i) {
-            ComplexVector folded = ComplexVector::Zero(n);
-            for (Index m = -K; m <= K; ++m) {
-                const Index e = m + K;
-                folded(d->fold[e]) += d->rho[e] * i_power(d->omega[e], k) * std::exp(cd(0.0, d->omega[e] * (extra(i) - x0)));
+    }
+    if (extra.size()) {
+        // Split the even-N Nyquist term equally over the two signed frequencies.
+        const Index K = n / 2;
+        Vector frequencies(2 * K + 1);
+        for (Index m = -K; m <= K; ++m)
+            frequencies(m + K) = 2 * M_PI * static_cast<double>(m) / (n * d->dx);
+        ForwardFFT fft(n);
+        for (int k = 0; k <= 1; ++k) {
+            for (Index i = 0; i < extra.size(); ++i) {
+                fft.input.setZero();
+                for (Index m = -K; m <= K; ++m) {
+                    const double w = frequencies(m + K);
+                    const double weight = (n % 2 == 0 && std::abs(m) == K) ? 0.5 : 1.0;
+                    fft.input(m < 0 ? m + n : m) += weight * i_power(w, k) * std::exp(cd(0.0, w * (extra(i) - x0)));
+                }
+                fft.execute();
+                d->extra_trig[k].row(i) = fft.output.real().transpose() / static_cast<double>(n);
             }
-            d->extra_trig[k].row(i) = (d->fft_n->forward(ComplexMatrix(folded)).col(0).real() / static_cast<double>(n)).transpose();
         }
     }
 

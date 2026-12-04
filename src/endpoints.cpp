@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "bspf/endpoints.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
@@ -18,21 +19,44 @@ Matrix mirror(const Matrix& left) {
     return right;
 }
 
+// Differentiate the Lagrange polynomials at zero in normalized coordinates.
+// Adding one linear factor only uses the current and preceding derivative.
+Matrix fd_weights(const Vector& offsets, double dx, int order) {
+    const Eigen::Index p = offsets.size();
+    Matrix weights = Matrix::Zero(order, p);
+    if (!order) return weights;
+    for (Eigen::Index i = 0; i < p; ++i) {
+        weights(0, i) = 1;
+        for (Eigen::Index j = 0; j < p; ++j) {
+            if (j == i) continue;
+            const double denom = offsets[i] - offsets[j];
+            for (int k = order - 1; k >= 1; --k)
+                weights(k, i) = (k * weights(k - 1, i) - offsets[j] * weights(k, i)) / denom;
+            weights(0, i) *= -offsets[j] / denom;
+        }
+    }
+    for (int k = 1; k < order; ++k) weights.row(k) /= std::pow(dx, k);
+    return weights;
+}
+
 }  // namespace
 
 BoundaryBlocks finite_difference_blocks(double dx, int order, int points) {
     if (order < 0 || points < std::max(1, order)) throw std::invalid_argument("require max(1, order) <= points");
-    // V[k, j] = j^k / k!: Taylor moments of the window offsets.
-    Matrix V(points, points);
-    for (int k = 0; k < points; ++k) {
-        double factorial = 1.0;
-        for (int i = 2; i <= k; ++i) factorial *= i;
-        for (int j = 0; j < points; ++j) V(k, j) = std::pow(static_cast<double>(j), k) / factorial;
-    }
-    const Matrix X = V.partialPivLu().solve(Matrix::Identity(points, order));  // (points, order)
-    Matrix left = X.transpose();
-    for (int k = 0; k < order; ++k) left.row(k) /= std::pow(dx, k);
+    Matrix left = fd_weights(Vector::LinSpaced(points, 0., points - 1.), dx, order);
     return {left, mirror(left)};
+}
+
+BoundaryBlocks finite_difference_blocks(const Vector& x, int order, int points) {
+    if (order < 0 || points < std::max(1, order) || points > x.size() || x.size() < 2)
+        throw std::invalid_argument("invalid endpoint stencil size");
+    if (!x.allFinite() || (x.tail(x.size() - 1).array() <= x.head(x.size() - 1).array()).any())
+        throw std::invalid_argument("endpoint coordinates must be finite and increasing");
+    const double dx = (x[x.size() - 1] - x[0]) / (x.size() - 1);
+    // Subtract the endpoint first: a large origin can round individual coordinates
+    // by a significant fraction of dx even on a nominally uniform grid.
+    return {fd_weights((x.head(points).array() - x[0]) / dx, dx, order),
+            fd_weights((x.tail(points).array() - x[x.size() - 1]) / dx, dx, order)};
 }
 
 BoundaryBlocks chebyshev_blocks(double width, int order, int points, int modes, double alpha,

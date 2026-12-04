@@ -34,6 +34,9 @@ public:
     void forward(const double* real, std::complex<double>* spectrum, Eigen::Index m, bool interleaved) const;
     // c2r without the 1/n factor; overwrites `spectrum`.
     void backward(std::complex<double>* spectrum, double* real, Eigen::Index m, bool interleaved) const;
+    // Galerkin transforms use contiguous columns. c2r consumes its spectrum.
+    ComplexMatrix forward(const Matrix& samples) const;
+    Matrix backward(ComplexMatrix spectrum) const;
 
 private:
     std::pair<fftw_plan, fftw_plan> plans(Eigen::Index m, bool interleaved) const;
@@ -46,7 +49,7 @@ private:
 // (B-spline rows: degree + 1). Products act on row-major blocks of b lines
 // (leading dimension b), so every inner loop is a contiguous axpy over lines.
 struct Banded {
-    Eigen::Index rows = 0, cols = 0, width = 0;
+    Eigen::Index rows = 0, width = 0;
     std::vector<Eigen::Index> start;  // first column of each row's window
     std::vector<double> values;       // (rows, width), row-major
 
@@ -57,7 +60,7 @@ struct Banded {
 };
 
 struct LineData {
-    Vector x, knots, weights, omega, half_omega;
+    Vector x, knots, weights, omega;
     int degree = 0, q = 0, p = 0;
     double lam = 0.0, dx = 0.0;
     Matrix basis, constraint, gram, kkt, fit_samples, fit_jets, jet_map;

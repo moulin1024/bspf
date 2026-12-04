@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "bspf/line.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <limits>
@@ -45,7 +46,7 @@ ComplexMatrix mode_rows(const detail::LineData& d, const Vector& points, int k) 
     const Vector weight = pair_weights(n);
     ComplexMatrix E(points.size(), h);
     for (Eigen::Index j = 0; j < h; ++j) {
-        const double w = d.half_omega(j);
+        const double w = d.omega(j);
         const cd scale = i_power(w, k) * (weight(j) / static_cast<double>(n));
         for (Eigen::Index i = 0; i < points.size(); ++i) E(i, j) = scale * std::exp(cd(0.0, w * (points(i) - d.x(0))));
     }
@@ -54,9 +55,9 @@ ComplexMatrix mode_rows(const detail::LineData& d, const Vector& points, int k) 
 
 // 1 / (i w)^k on the half spectrum, zero mode dropped (periodic primitive).
 Eigen::VectorXcd inverse_power(const detail::LineData& d, int k) {
-    Eigen::VectorXcd m(d.half_omega.size());
+    Eigen::VectorXcd m(d.size() / 2 + 1);
     m(0) = 0.0;
-    for (Eigen::Index j = 1; j < m.size(); ++j) m(j) = 1.0 / i_power(d.half_omega(j), k);
+    for (Eigen::Index j = 1; j < m.size(); ++j) m(j) = 1.0 / i_power(d.omega(j), k);
     return m;
 }
 
@@ -71,7 +72,8 @@ void check_points(const detail::LineData& d, const Vector& points, const char* w
 
 Line::Line(const Vector& x, const LineOptions& o) {
     require_integer("degree", o.degree, 1);
-    const int q = o.constraint_order.value_or(o.degree - 1);
+    const int q = o.constraint_order.value_or(o.endpoint_method == EndpointMethod::FiniteDifference
+                                                  ? std::min(4, o.degree - 1) : o.degree - 1);
     require_integer("constraint_order", q, 0);
     const Eigen::Index N = x.size();
     if (N < 2 || !x.allFinite()) throw std::invalid_argument("x must be a finite real 1D grid with at least two points");
@@ -101,7 +103,7 @@ Line::Line(const Vector& x, const LineOptions& o) {
         require_integer("boundary_points", p, std::max(2, modes));
     } else {
         if (o.chebyshev_modes) throw std::invalid_argument("chebyshev_modes requires endpoint_method='chebyshev'");
-        p = o.boundary_points.value_or(o.degree);
+        p = o.boundary_points.value_or(static_cast<int>(std::min<Eigen::Index>(N, o.degree + 2)));
         require_integer("boundary_points", p, 1);
     }
     if (q > o.degree || p < std::max(1, q) || p > N)
@@ -112,7 +114,11 @@ Line::Line(const Vector& x, const LineOptions& o) {
     auto d = std::make_shared<detail::LineData>();
     int n_basis = 0;
     if (!o.knots) {
-        n_basis = o.n_basis.value_or(static_cast<int>(std::min<Eigen::Index>(4 * (o.degree + 1), N)));
+        // Leave at least two samples per coefficient when the constraints allow it.
+        // A nearly square high-degree fit on uniform samples is ill-conditioned.
+        const Eigen::Index target = std::clamp<Eigen::Index>(N / 2, std::max(o.degree + 1, 2 * q),
+                                                            4 * (o.degree + 1));
+        n_basis = o.n_basis.value_or(static_cast<int>(std::min(N, target)));
         require_integer("n_basis", n_basis, o.degree + 1);
         d->knots = open_knots(x(0), x(N - 1), o.degree, n_basis, o.clustering);
     } else {
@@ -154,7 +160,7 @@ Line::Line(const Vector& x, const LineOptions& o) {
     }
     d->blocks = o.endpoint_method == EndpointMethod::Chebyshev
                     ? chebyshev_blocks(x(p - 1) - x(0), q, p, modes, o.chebyshev_alpha, o.chebyshev_penalty_power)
-                    : finite_difference_blocks(spacing0, q, p);
+                    : finite_difference_blocks(x, q, p);
 
     // Constrained least squares through the KKT system [[2(G + lam I), -C^T], [C, 0]].
     const Matrix weighted = d->basis.transpose() * d->weights.asDiagonal();  // (n_basis, N)
@@ -178,9 +184,7 @@ Line::Line(const Vector& x, const LineOptions& o) {
     // Fit: c = K (2 W B^T f) + fit_jets g with K, fit_jets the top rows of KKT^{-1}.
     // The projection is applied first (banded), as a per-call solve would; the
     // jets stay a separate factor (folding J in cancels entries of size dx^-(q-1)).
-    Matrix rhs = Matrix::Zero(nk, nk);
-    rhs.setIdentity();
-    const Matrix inverse = lu.solve(rhs);
+    const Matrix inverse = lu.solve(Matrix::Identity(nk, nk));
     d->fit_inverse = inverse.topLeftCorner(n_basis, n_basis);
     d->fit_jets = inverse.topRightCorner(n_basis, m);
     d->fit_samples = d->fit_inverse * (2 * weighted);
@@ -194,7 +198,6 @@ Line::Line(const Vector& x, const LineOptions& o) {
         const double f = j < positive ? static_cast<double>(j) : static_cast<double>(j - N);
         d->omega(j) = 2 * M_PI * f / (N * spacing0);
     }
-    d->half_omega = d->omega.head(N / 2 + 1);
     d->fft = std::make_unique<detail::FFT>(static_cast<int>(N));
     d_ = std::move(d);
 }
@@ -230,9 +233,9 @@ Op Line::derivative(int order, bool correction) const {
     if (order == 0) {
         op.pass_remainder_ = true;
     } else {
-        op.multiplier_.resize(d.half_omega.size());
+        op.multiplier_.resize(d.size() / 2 + 1);
         for (Eigen::Index j = 0; j < op.multiplier_.size(); ++j)
-            op.multiplier_(j) = i_power(d.half_omega(j), order) / static_cast<double>(d.size());
+            op.multiplier_(j) = i_power(d.omega(j), order) / static_cast<double>(d.size());
     }
     return op;
 }
@@ -272,7 +275,7 @@ Op Line::quadrature(double a, double b) const {
     const Vector weight = pair_weights(n);
     ComplexMatrix kernel(1, h);
     for (Eigen::Index j = 0; j < h; ++j) {
-        const double w = d.half_omega(j), arg = w * length / 2;
+        const double w = d.omega(j), arg = w * length / 2;
         const double sinc = arg == 0.0 ? 1.0 : std::sin(arg) / arg;
         kernel(0, j) = length * std::exp(cd(0.0, w * middle)) * sinc * (weight(j) / static_cast<double>(n));
     }
@@ -282,7 +285,7 @@ Op Line::quadrature(double a, double b) const {
 }
 
 Op Line::primitive(int order) const {
-    if (order != 1 && order != 2) throw std::invalid_argument("primitive order must be 1 or 2");
+    if (order < 1 || order > 4) throw std::invalid_argument("primitive order must be between 1 and 4");
     const detail::LineData& d = *d_;
     const Eigen::Index n = d.size(), h = n / 2 + 1, nb = d.n_basis();
     Op op;
@@ -295,28 +298,17 @@ Op Line::primitive(int order) const {
     const Eigen::VectorXcd multiplier = inverse_power(d, order);
     op.multiplier_ = multiplier / static_cast<double>(n);
     const Vector weight = pair_weights(n);
-    auto value_at_x0 = [&](const Eigen::VectorXcd& m) {
-        Eigen::RowVectorXcd row(h);
-        for (Eigen::Index j = 0; j < h; ++j) row(j) = m(j) * (weight(j) / static_cast<double>(n));
-        return row;
-    };
-    Eigen::RowVectorXcd mean = Eigen::RowVectorXcd::Zero(h);
-    mean(0) = 1.0 / static_cast<double>(n);
-    const Vector offset = (d.x.array() - d.x(0)).matrix();
-    ComplexMatrix E(order + 1, h);
+    const Vector offset = d.x.array() - d.x(0);
+    ComplexMatrix E = ComplexMatrix::Zero(order + 1, h);
     op.lift_.resize(n, order + 1);
     op.lift_.col(0).setOnes();
-    if (order == 1) {
-        E.row(0) = -value_at_x0(multiplier);
-        E.row(1) = mean;
-        op.lift_.col(1) = offset;
-    } else {
-        E.row(0) = -value_at_x0(multiplier);
-        E.row(1) = -value_at_x0(inverse_power(d, 1));
-        E.row(2) = mean;
-        op.lift_.col(1) = offset;
-        op.lift_.col(2) = offset.array().square() / 2;
+    for (int p = 0; p < order; ++p) {
+        // Subtract the periodic primitive's Taylor polynomial at the left end.
+        const Eigen::VectorXcd m = p == 0 ? multiplier : inverse_power(d, order - p);
+        E.row(p) = -(m.array() * weight.array() / static_cast<double>(n)).transpose();
+        op.lift_.col(p + 1) = op.lift_.col(p).array() * offset.array() / (p + 1);
     }
+    E(order, 0) = 1.0 / static_cast<double>(n);  // offset^order/order! times the mean
     op.modes_real_ = E.real();
     op.modes_imag_ = E.imag();
     return op;

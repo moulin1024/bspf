@@ -15,6 +15,9 @@ struct BoundaryBlocks {
 // Taylor (finite-difference) stencils through `points` samples of spacing dx.
 BoundaryBlocks finite_difference_blocks(double dx, int order, int points);
 
+// Use the represented coordinates of each endpoint window on a uniform grid.
+BoundaryBlocks finite_difference_blocks(const Vector& x, int order, int points);
+
 // Regularized local Chebyshev fit with `modes` modes on a window of `points`
 // samples spanning `width`; endpoint values are copied exactly.
 BoundaryBlocks chebyshev_blocks(double width, int order, int points, int modes, double alpha,

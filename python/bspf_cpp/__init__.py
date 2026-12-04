@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""C++ BSPF (B-spline plus Fourier) calculus on uniform 1-3D grids.
+"""C++ BSPF (B-spline plus Fourier) calculus on uniform 1-4D grids.
 
 Compile once, apply many times::
 
-    line = Line(x, degree=5)
+    line = Line(x)
     d1 = line.derivative(1)          # Op, (N, N)
     df = d1(f, axis=0)               # any axis of a float64 array
     e = line.evaluate(points)        # Op, (P, N)
@@ -25,7 +25,7 @@ __all__ = ["GalerkinLine", "Grid", "Line", "MappedGrid2D", "MultiPatch2D", "Spli
 
 
 class Grid(_Grid):
-    """Tensor-product grid of one to three Lines; leading field axes are spatial."""
+    """Tensor-product grid of one to four Lines; leading field axes are spatial."""
 
     def __init__(self, lines):
         super().__init__(list(lines))

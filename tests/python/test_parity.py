@@ -65,9 +65,17 @@ def check(op, reference, f, axis=0):
     agrees(lambda g: op(g, axis=axis), reference, f)
 
 
+def reference_plan(x, line, options):
+    # Compare identical discretizations even when the two libraries' defaults differ.
+    params = dict(options, degree=line.degree, n_basis=line.n_basis,
+                  constraint_order=line.constraint_order, boundary_points=line.boundary_points)
+    return pybspf.plan_1d(jnp.asarray(x), **params)
+
+
 def pair(n, options, a=-0.4, b=1.3):
     x = np.linspace(a, b, n)
-    return x, bc.Line(x, **options), pybspf.plan_1d(jnp.asarray(x), **options)
+    line = bc.Line(x, **options)
+    return x, line, reference_plan(x, line, options)
 
 
 @pytest.mark.parametrize("options", CONFIGS)
@@ -148,7 +156,7 @@ def test_axis_application(axis):
     shapes = [(31, 20, 2), (20, 31, 2), (2, 20, 31)]
     x = np.linspace(0, 1, 31)
     line = bc.Line(x)
-    plan = pybspf.plan_1d(jnp.asarray(x))
+    plan = reference_plan(x, line, {})
     f = np.random.default_rng(2).standard_normal(shapes[axis])
     reference = lambda g: np.moveaxis(pybspf.differentiate(plan, np.moveaxis(g, axis, 0), order=1), 0, axis)
     check(line.derivative(1), reference, f, axis)
@@ -159,7 +167,8 @@ def test_axis_application(axis):
 
 def grids(dimension, options):
     axes = [np.linspace(0, 1, 26), np.linspace(-1, 0.5, 33), np.linspace(0, 2, 21)][:dimension]
-    return axes, bc.Grid.uniform(axes, **options), pybspf.tensor_plan(*[pybspf.plan_1d(jnp.asarray(a), **options) for a in axes])
+    grid = bc.Grid.uniform(axes, **options)
+    return axes, grid, pybspf.tensor_plan(*[reference_plan(x, grid.line(i), options) for i, x in enumerate(axes)])
 
 
 def tensor_field(axes, batch=(2,)):

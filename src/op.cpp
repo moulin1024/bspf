@@ -18,7 +18,6 @@ using MutableMap = Eigen::Map<Matrix, 0, Stride>;
 using Rows = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
 using ConstRowsMap = Eigen::Map<const Rows, 0, Stride>;
 using RowsMap = Eigen::Map<Rows, 0, Stride>;
-using ComplexRows = Eigen::Matrix<std::complex<double>, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
 
 // True when lines are contiguous columns, false when interleaved.
 bool lines_major(Eigen::Index stride, Eigen::Index distance, Eigen::Index count) {
@@ -36,10 +35,8 @@ const Matrix& Op::jet_map() const { return line_->jet_map; }
 void Op::set_spline(const Matrix& spline) {
     if (auto band = detail::Banded::from(spline, line_->degree + 1)) {
         spline_banded_ = std::make_shared<const detail::Banded>(std::move(*band));
-        spline_.resize(0, 0);
     } else {
         spline_ = spline;
-        spline_banded_.reset();
     }
 }
 
@@ -60,8 +57,16 @@ void Op::compute(Block& x, Block& y, const Block* jets, Workspace& ws, ComplexBl
     if (!jets && q) {
         // Estimated jets from the endpoint windows only (J is zero elsewhere).
         ws.g.resize(2 * q, b);
-        ws.g.topRows(q).noalias() = d.blocks.left * x.topRows(p);
-        ws.g.bottomRows(q).noalias() = d.blocks.right * x.bottomRows(p);
+        ws.g.row(0) = x.row(0);
+        ws.g.row(q) = x.row(x.rows() - 1);
+        if (q > 1) {
+            // Derivative weights annihilate constants. Center each window
+            // before applying weights of size dx^-k, especially at high order.
+            ws.given_jets = x.topRows(p).rowwise() - x.row(0);
+            ws.g.middleRows(1, q - 1).noalias() = d.blocks.left.bottomRows(q - 1) * ws.given_jets;
+            ws.given_jets = x.bottomRows(p).rowwise() - x.row(x.rows() - 1);
+            ws.g.bottomRows(q - 1).noalias() = d.blocks.right.bottomRows(q - 1) * ws.given_jets;
+        }
     }
     if (!jets && !q) ws.g.resize(0, b);
     const Block& jet_values = jets ? *jets : ws.g;

@@ -39,7 +39,11 @@ std::pair<fftw_plan, fftw_plan> FFT::plans(Eigen::Index m, bool interleaved) con
                                            stride, real_dist, flags | FFTW_DESTROY_INPUT);
     fftw_free(real);
     fftw_free(spectrum);
-    if (!r2c || !c2r) throw std::runtime_error("FFTW planning failed");
+    if (!r2c || !c2r) {
+        if (r2c) fftw_destroy_plan(r2c);
+        if (c2r) fftw_destroy_plan(c2r);
+        throw std::runtime_error("FFTW planning failed");
+    }
     return plans_.emplace(std::make_pair(m, interleaved), std::make_pair(r2c, c2r)).first->second;
 }
 
@@ -55,10 +59,21 @@ void FFT::backward(std::complex<double>* spectrum, double* real, Eigen::Index m,
     fftw_execute_dft_c2r(plans(m, interleaved).second, reinterpret_cast<fftw_complex*>(spectrum), real);
 }
 
+ComplexMatrix FFT::forward(const Matrix& samples) const {
+    ComplexMatrix spectrum(n_ / 2 + 1, samples.cols());
+    forward(samples.data(), spectrum.data(), samples.cols(), false);
+    return spectrum;
+}
+
+Matrix FFT::backward(ComplexMatrix spectrum) const {
+    Matrix samples(n_, spectrum.cols());
+    backward(spectrum.data(), samples.data(), samples.cols(), false);
+    return samples;
+}
+
 std::optional<Banded> Banded::from(const Matrix& a, Eigen::Index max_width) {
     Banded band;
     band.rows = a.rows();
-    band.cols = a.cols();
     std::vector<Eigen::Index> first(a.rows(), 0), last(a.rows(), -1);
     for (Eigen::Index i = 0; i < a.rows(); ++i) {
         for (Eigen::Index j = 0; j < a.cols(); ++j)

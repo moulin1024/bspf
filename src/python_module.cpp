@@ -116,7 +116,7 @@ OutArray apply(const Op& op, const InArray& f, int axis, const std::optional<InA
 }  // namespace
 
 NB_MODULE(_core, m) {
-    m.doc() = "C++ BSPF (B-spline plus Fourier) calculus on uniform 1-3D grids";
+    m.doc() = "C++ BSPF (B-spline plus Fourier) calculus on uniform 1-4D grids";
 
     nb::class_<Op>(m, "Op", "Compiled BSPF operator y = A f + A_j (g - J f), applied along an axis")
         .def_prop_ro("shape", [](const Op& op) { return std::make_pair(op.rows(), op.cols()); })
@@ -137,7 +137,7 @@ NB_MODULE(_core, m) {
                                                  clustering, method, chebyshev_modes, chebyshev_alpha,
                                                  chebyshev_penalty_power));
              },
-             "x"_a, nb::kw_only(), "degree"_a = 5, "n_basis"_a = nb::none(), "knots"_a = nb::none(),
+             "x"_a, nb::kw_only(), "degree"_a = bspf::LineOptions{}.degree, "n_basis"_a = nb::none(), "knots"_a = nb::none(),
              "constraint_order"_a = nb::none(), "boundary_points"_a = nb::none(), "lam"_a = 0.0,
              "clustering"_a = 0.0, "endpoint_method"_a = "finite_difference", "chebyshev_modes"_a = nb::none(),
              "chebyshev_alpha"_a = 1e-12, "chebyshev_penalty_power"_a = 4)
@@ -167,7 +167,7 @@ NB_MODULE(_core, m) {
         .def("primitive", &Line::primitive, "order"_a = 1)
         .def("jets", &Line::jets);
 
-    nb::class_<Grid>(m, "Grid", "Tensor-product BSPF calculus on a 1-3D rectangle")
+    nb::class_<Grid>(m, "Grid", "Tensor-product BSPF calculus on a 1-4D rectangle")
         .def(nb::init<std::vector<Line>>(), "lines"_a)
         .def_prop_ro("dimension", &Grid::dimension)
         .def_prop_ro("shape", &Grid::shape)
@@ -181,6 +181,15 @@ NB_MODULE(_core, m) {
                  }
                  return to_numpy(std::move(out));
              }, "f"_a, "orders"_a)
+        .def("primitive", [](const Grid& g, const InArray& f, const std::vector<int>& orders) {
+                 const auto input = view(f);
+                 Field out;
+                 {
+                     nb::gil_scoped_release release;
+                     out = bspf::integrate(g, input, orders);
+                 }
+                 return to_numpy(std::move(out));
+             }, "f"_a, "orders"_a, "Left-anchored tensor primitive, with one order (0..4) per spatial axis")
         .def("laplacian", [](const Grid& g, const InArray& f) {
                  Field out;
                  {
@@ -276,7 +285,7 @@ NB_MODULE(_core, m) {
                                                distribution, correction ? correction->first : Matrix(),
                                                correction ? correction->second : Matrix());
              },
-             "bottom"_a, "right"_a, "top"_a, "left"_a, "shape"_a, nb::kw_only(), "degree"_a = 5,
+             "bottom"_a, "right"_a, "top"_a, "left"_a, "shape"_a, nb::kw_only(), "degree"_a = bspf::LineOptions{}.degree,
              "n_basis"_a = nb::none(), "constraint_order"_a = nb::none(), "boundary_points"_a = nb::none(),
              "lam"_a = 0.0, "clustering"_a = 0.0, "endpoint_method"_a = "finite_difference",
              "chebyshev_modes"_a = nb::none(), "chebyshev_alpha"_a = 1e-12, "chebyshev_penalty_power"_a = 4,

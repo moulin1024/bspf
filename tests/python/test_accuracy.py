@@ -15,10 +15,12 @@ from test_parity import field, pair, rel
 
 @pytest.mark.parametrize("n,degree", [(48, 5), (128, 5), (128, 7)])
 def test_rounds_like_pybspf(n, degree):
-    x, line, plan = pair(n, dict(degree=degree))
+    # A dyadic spacing makes both the nominal and represented endpoint offsets
+    # identical in the float64 implementations and the 40-digit reference.
+    x, line, plan = pair(n, dict(degree=degree), a=-0.5, b=-0.5 + (n - 1) / 64)
     f = field(x, 1)
     for k in (1, 2, 4):
-        exact = mp_reference.derivative(x, line.knots, f, k, degree=degree, q=degree - 1, p=degree)
+        exact = mp_reference.derivative(x, line.knots, f, k, degree=degree, q=line.constraint_order, p=line.boundary_points)
         ours = rel(line.derivative(k)(f), exact)
         theirs = rel(pybspf.differentiate(plan, f, order=k), exact)
         # Within 3x pybspf's distance from the exact map (or plain double rounding).

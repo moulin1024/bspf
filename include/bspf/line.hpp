@@ -14,11 +14,11 @@ namespace bspf {
 enum class EndpointMethod { FiniteDifference, Chebyshev };
 
 struct LineOptions {
-    int degree = 5;
-    std::optional<int> n_basis;           // default min(4 (degree + 1), N)
+    int degree = 7;
+    std::optional<int> n_basis;           // default up to 4*(degree+1), with an oversampled fit
     std::optional<Vector> knots;          // clamped user knots (exclusive with n_basis)
-    std::optional<int> constraint_order;  // q, default degree - 1
-    std::optional<int> boundary_points;   // default degree (FD) or min(N, 2 modes) (Chebyshev)
+    std::optional<int> constraint_order;  // FD default min(4, degree-1); Chebyshev default degree-1
+    std::optional<int> boundary_points;   // default min(N, degree+2) (FD) or min(N, 2*modes)
     double lam = 0.0;
     double clustering = 0.0;
     EndpointMethod endpoint_method = EndpointMethod::FiniteDifference;
@@ -64,8 +64,8 @@ public:
     // f -> integral over [a, b] (1, N); reversed bounds change the sign.
     Op quadrature() const;
     Op quadrature(double a, double b) const;
-    // f -> first or second primitive on the grid, zero value (and slope) at x_0.
-    // Add left_value + left_slope (x - x_0) for other integration constants.
+    // Left-anchored primitive of order 1 through 4. Derivatives of orders
+    // 0 through order-1 vanish at the left endpoint.
     Op primitive(int order = 1) const;
     // f -> estimated endpoint jets (2q, N); with given jets g it returns g.
     Op jets() const;

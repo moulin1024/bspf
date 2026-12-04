@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Tensor-product BSPF calculus on 1-3D rectangles. Fields are C-ordered
+// Tensor-product BSPF calculus on 1-4D rectangles. Fields are C-ordered
 // (row-major) arrays whose leading axes are the spatial axes; any trailing
 // axes are batches or components.
 #pragma once
 
 #include <memory>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -38,7 +39,7 @@ Field apply_along(const Op& op, const FieldView& in, int axis, const double* jet
 
 class Grid {
 public:
-    explicit Grid(std::vector<Line> lines);  // one to three axes
+    explicit Grid(std::vector<Line> lines);  // one to four axes
 
     int dimension() const { return static_cast<int>(lines_.size()); }
     const Line& line(int axis) const;
@@ -46,6 +47,9 @@ public:
 
     // Cached grid derivative along an axis (thread-safe; references stay valid).
     const Op& derivative(int axis, int order) const;
+
+    // Cached left-anchored primitive, order 1 through 4.
+    const Op& primitive(int axis, int order) const;
 
     // Mixed partial d^{orders[0]}_x d^{orders[1]}_y ... (one entry per axis).
     Field partial(const FieldView& f, const std::vector<int>& orders) const;
@@ -68,12 +72,22 @@ public:
     Field integrate(const FieldView& f, const std::vector<std::pair<double, double>>& bounds) const;
 
 private:
-    void check(const FieldView& f) const;
     // Cached evaluation (kind 0) or quadrature (kind 1) op.
     std::shared_ptr<const Op> cached_op(int kind, int axis, int order, std::vector<double> values) const;
     struct Cache;
     std::vector<Line> lines_;
     std::shared_ptr<Cache> cache_;
 };
+
+// One order per spatial axis, e.g. {2, 0, 1, 0} for d_xx d_z.
+Field differentiate(const Grid& grid, const FieldView& f, const std::vector<int>& orders);
+// Output is C-ordered with the same shape as f. Exact in-place use is supported.
+void differentiate_into(const Grid& grid, const FieldView& f, const std::vector<int>& orders,
+                        std::span<double> output);
+
+// Tensor primitives preserve field shape. Each axis order is 0 (skip) or 1..4.
+Field integrate(const Grid& grid, const FieldView& f, const std::vector<int>& orders);
+void integrate_into(const Grid& grid, const FieldView& f, const std::vector<int>& orders,
+                    std::span<double> output);
 
 }  // namespace bspf

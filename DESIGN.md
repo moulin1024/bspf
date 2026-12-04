@@ -1,15 +1,15 @@
 # bspf: design
 
 A small, fast C++20 implementation of the BSPF (B-spline plus Fourier) calculus
-on uniform 1-3D rectangular grids, with a thin Python module. pybspf is the
+on uniform 1-4D rectangular grids, with a thin Python module. pybspf is the
 functional reference (same mathematics, verified by parity tests), not an API
 template. License: GPL-3.0-or-later. Started 2026-11-02.
 
 ## Scope
 
 Clean-data (noise-free) differentiation, interpolation (with derivatives),
-definite integration and first/second primitives, on 1D lines and on 2D/3D
-tensor-product grids, with optional user-supplied endpoint jets.
+definite integration and primitives of orders 1–4 on uniform tensor-product
+grids with one to four axes, with optional user-supplied endpoint jets on lines.
 Not in scope: noisy-data plans, complex fields, autodiff, GPU.
 
 Dependencies: C++20, Eigen (header-only), FFTW3; nanobind at build time for Python.
@@ -81,7 +81,8 @@ Efficiency:
   spectral groups and axis slabs. No mutable scratch is stored on an `Op`, so
   concurrent applications remain independent. Eigen may still reallocate when
   block dimensions change (for example, a short final block).
-* FFTW plans are built with FFTW_MEASURE, once per (batch, layout).
+* The line operators and Galerkin kernels use the same real FFT implementation.
+  Each instance caches FFTW_ESTIMATE plans by batch size and memory layout.
 * Point evaluations collect spectra in groups of at most about 32K samples
   (rounded to whole line blocks) and apply `E` with a GEMM per group. This bounds
   the spectrum and its real/imaginary copies independently of the field volume.
@@ -90,7 +91,7 @@ Efficiency:
 
 ### Tensor grids
 
-Fields are C-ordered arrays; the leading axes are spatial (x, y, z) and any
+Fields are C-ordered arrays; the leading one to four axes are spatial and any
 trailing axes are batches/components. `apply_along(op, field, axis)` runs
 without transposing the data:
 
