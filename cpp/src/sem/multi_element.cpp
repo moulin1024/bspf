@@ -35,7 +35,9 @@ struct CondensedPatch {
     std::vector<int> fixed;
     Eigen::PartialPivLU<ComplexMatrix> factor;
     ComplexMatrix extension;
+    ComplexMatrix extension_t;
     ComplexMatrix lifting;
+    ComplexMatrix load_vol_c;
     std::array<bool, 4> neumann_edge{false, false, false, false};
     std::array<std::vector<int>, 4> edge_ids;
 };
@@ -52,6 +54,8 @@ struct MultiElementSolver::Impl {
     int trace_size = 0;
     double total_area = 0.0;
     ComplexVector measure;
+    ComplexMatrix load_b_c;
+    ComplexMatrix load_bt_c;
     std::vector<CurvedPatch> load_patches;
     std::vector<CondensedPatch> patches;
     Eigen::SparseLU<Sparse> trace_factor;
@@ -140,6 +144,8 @@ struct MultiElementSolver::Impl {
         load_patches.reserve(elements.size());
         for (size_t index = 0; index < elements.size(); ++index)
             load_patches.emplace_back(axis, elements[index].map, load_order);
+        load_b_c = load_patches[0].basis_table().cast<Complex>();
+        load_bt_c = load_b_c.transpose();
 
         // Parallel per-element assembly, interior LU factorization, and Schur complement.
         std::vector<std::vector<Eigen::Triplet<Complex>>> per_elem_triplets(elements.size());
@@ -173,8 +179,10 @@ struct MultiElementSolver::Impl {
                     if (!pivots.allFinite() || (pivots.cwiseAbs().array() == 0.0).any())
                         throw std::runtime_error("Singular interior element block during static condensation");
                     patch.extension = patch.factor.solve(ComplexMatrix(h(i, e)));
+                    patch.extension_t = patch.extension.transpose();
                     schur.noalias() -= h(e, i) * patch.extension;
                 }
+                patch.load_vol_c = load_p.volume_weights().cast<Complex>();
 
                 auto& local_triplets = per_elem_triplets[index];
                 local_triplets.reserve(e.size() * e.size());
@@ -245,8 +253,8 @@ struct MultiElementSolver::Impl {
             if (load.source.size() != 0) {
                 if (load.source.rows() != q || load.source.cols() != q || !load.source.allFinite())
                     throw std::invalid_argument("Element source must match load quadrature order");
-                rhs = load.source.cwiseProduct(lp.volume_weights().cast<Complex>());
-                total_flux += rhs.sum();
+                rhs = load.source.cwiseProduct(patch.load_vol_c);
+                if (gauge) total_flux += rhs.sum();
             }
             for (int edge = 0; edge < 4; ++edge) {
                 const auto& flux = load.flux[static_cast<size_t>(edge)];
@@ -270,10 +278,9 @@ struct MultiElementSolver::Impl {
                 const auto& lp = load_patches[index];
                 const auto& load = loads[index];
                 ComplexMatrix rhs = weighted[index];
-                if (gauge) rhs -= out.source_correction * lp.volume_weights().cast<Complex>();
+                if (gauge) rhs -= out.source_correction * patch.load_vol_c;
 
-                const ComplexMatrix lb = lp.basis_table().cast<Complex>();
-                const ComplexRowMatrix local = lb.transpose() * rhs * lb;
+                const ComplexRowMatrix local = load_bt_c * rhs * load_b_c;
                 ComplexVector assembled = Eigen::Map<const ComplexVector>(local.data(), Eigen::Index(n) * n);
 
                 for (int edge = 0; edge < 4; ++edge) {
@@ -283,15 +290,17 @@ struct MultiElementSolver::Impl {
                     for (int j = 0; j < n; ++j) assembled[edge_node(n, edge, j)] += row[j];
                 }
 
-                const ComplexVector lifting = patch.lifting * out.pressure(patch.ids(patch.fixed));
-                ComplexVector r =
-                    assembled(patch.trace_local) - lifting.tail(static_cast<Eigen::Index>(patch.trace.size()));
+                const bool has_dirichlet = (values.size() != 0 && !patch.fixed.empty());
+                ComplexVector lifting;
+                if (has_dirichlet) lifting = patch.lifting * out.pressure(patch.ids(patch.fixed));
+                ComplexVector r = assembled(patch.trace_local);
+                if (has_dirichlet) r -= lifting.tail(static_cast<Eigen::Index>(patch.trace.size()));
                 if (!patch.interior.empty()) {
-                    const ComplexVector f =
-                        assembled(patch.interior) - lifting.head(static_cast<Eigen::Index>(patch.interior.size()));
+                    ComplexVector f = assembled(patch.interior);
+                    if (has_dirichlet) f -= lifting.head(static_cast<Eigen::Index>(patch.interior.size()));
                     interiors[index] = patch.factor.solve(f);
                     // Complex-symmetric Helmholtz operator => Schur reduction uses unconjugated transpose.
-                    r.noalias() -= patch.extension.transpose() * f;
+                    r.noalias() -= patch.extension_t * f;
                 }
                 local_reduced[index] = std::move(r);
             }
