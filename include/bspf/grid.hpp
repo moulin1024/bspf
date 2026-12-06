@@ -4,6 +4,7 @@
 // axes are batches or components.
 #pragma once
 
+#include <complex>
 #include <memory>
 #include <span>
 #include <utility>
@@ -28,6 +29,17 @@ struct Field {
     FieldView view() const { return {data.data(), shape}; }
 };
 
+struct ComplexFieldView {
+    const std::complex<double>* data;
+    Shape shape;
+};
+
+struct ComplexField {
+    Shape shape;
+    std::vector<std::complex<double>> data;
+    ComplexFieldView view() const { return {data.data(), shape}; }
+};
+
 Eigen::Index element_count(const Shape& shape);
 
 // Applies `op` along `axis` without transposing the data: out has the shape of
@@ -36,6 +48,11 @@ Eigen::Index element_count(const Shape& shape);
 void apply_along(const Op& op, const FieldView& in, double* out, int axis,
                  const double* jets = nullptr, bool accumulate = false);
 Field apply_along(const Op& op, const FieldView& in, int axis, const double* jets = nullptr);
+
+// Complex field application (zero-copy view treating each complex sample as 2 real components).
+void apply_along(const Op& op, const ComplexFieldView& in, std::complex<double>* out, int axis,
+                 bool accumulate = false);
+ComplexField apply_along(const Op& op, const ComplexFieldView& in, int axis);
 
 // Fused pair along `axis` for two grid derivative ops from the same Line
 // (shares one endpoint jet estimate, one B-spline fit, one remainder, and one rfft).
@@ -60,8 +77,10 @@ public:
 
     // Mixed partial d^{orders[0]}_x d^{orders[1]}_y ... (one entry per axis).
     Field partial(const FieldView& f, const std::vector<int>& orders) const;
+    ComplexField partial(const ComplexFieldView& f, const std::vector<int>& orders) const;
     // Sum direct second partials into one output allocation (or caller buffer).
     Field laplacian(const FieldView& f) const;
+    ComplexField laplacian(const ComplexFieldView& f) const;
     void laplacian_into(const FieldView& f, std::span<double> output) const;
     // Energy-stable (Galerkin) Laplacian with Dirichlet walls. Interior values
     //     sum_a W_a (x)_{b != a} E_b u  -  (x)_b E_b w

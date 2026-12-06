@@ -105,6 +105,24 @@ Field apply_along(const Op& op, const FieldView& in, int axis, const double* jet
     return out;
 }
 
+void apply_along(const Op& op, const ComplexFieldView& in, std::complex<double>* out, int axis, bool accumulate) {
+    if (axis < 0 || axis >= static_cast<int>(in.shape.size())) throw std::invalid_argument("axis out of range");
+    Shape real_shape = in.shape;
+    real_shape.push_back(2);
+    const FieldView real_in{reinterpret_cast<const double*>(in.data), std::move(real_shape)};
+    apply_along(op, real_in, reinterpret_cast<double*>(out), axis, nullptr, accumulate);
+}
+
+ComplexField apply_along(const Op& op, const ComplexFieldView& in, int axis) {
+    if (axis < 0 || axis >= static_cast<int>(in.shape.size())) throw std::invalid_argument("axis out of range");
+    ComplexField out;
+    out.shape = in.shape;
+    out.shape[axis] = op.rows();
+    out.data.resize(static_cast<size_t>(element_count(out.shape)));
+    apply_along(op, in, out.data.data(), axis, false);
+    return out;
+}
+
 void apply_along_pair(const Op& first, const Op& second, const FieldView& in,
                       double* out1, double* out2, int axis, const double* jets) {
     const int ndim = static_cast<int>(in.shape.size());
@@ -342,6 +360,16 @@ Field Grid::partial(const FieldView& f, const std::vector<int>& orders) const {
     return differentiate(*this, f, orders);
 }
 
+ComplexField Grid::partial(const ComplexFieldView& f, const std::vector<int>& orders) const {
+    Shape real_shape = f.shape;
+    real_shape.push_back(2);
+    const FieldView real_in{reinterpret_cast<const double*>(f.data), real_shape};
+    ComplexField out{f.shape, std::vector<std::complex<double>>(static_cast<size_t>(element_count(f.shape)))};
+    differentiate_into(*this, real_in, orders,
+                       std::span<double>(reinterpret_cast<double*>(out.data.data()), out.data.size() * 2));
+    return out;
+}
+
 void Grid::laplacian_into(const FieldView& f, std::span<double> output) const {
     check_field(*this, f);
     const auto count = element_count(f.shape);
@@ -361,6 +389,15 @@ Field Grid::laplacian(const FieldView& f) const {
     out.shape = f.shape;
     out.data.resize(static_cast<size_t>(element_count(f.shape)));
     laplacian_into(f, out.data);
+    return out;
+}
+
+ComplexField Grid::laplacian(const ComplexFieldView& f) const {
+    Shape real_shape = f.shape;
+    real_shape.push_back(2);
+    const FieldView real_in{reinterpret_cast<const double*>(f.data), real_shape};
+    ComplexField out{f.shape, std::vector<std::complex<double>>(static_cast<size_t>(element_count(f.shape)))};
+    laplacian_into(real_in, std::span<double>(reinterpret_cast<double*>(out.data.data()), out.data.size() * 2));
     return out;
 }
 
@@ -506,7 +543,11 @@ Field Grid::interpolate(const FieldView& f, const std::vector<Vector>& coordinat
 
 Field Grid::integrate(const FieldView& f) const {
     std::vector<std::pair<double, double>> bounds;
-    for (const Line& l : lines_) bounds.emplace_back(l.x()(0), l.x()(l.size() - 1));
+    for (const Line& l : lines_) {
+        const double hi = l.is_periodic() ? (l.x()(0) + l.spacing() * static_cast<double>(l.size()))
+                                          : l.x()(l.size() - 1);
+        bounds.emplace_back(l.x()(0), hi);
+    }
     return integrate(f, bounds);
 }
 

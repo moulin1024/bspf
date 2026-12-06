@@ -22,7 +22,8 @@ struct Banded;
 }  // namespace detail
 
 // A batch of `count` lines of samples: sample i of line l is data[l*distance + i*stride].
-// Either stride == 1 (lines contiguous) or distance == 1 (lines interleaved).
+// Contiguous (stride == 1) and interleaved (distance == 1) use fast block copies;
+// arbitrary positive strides are also supported via strided gather/scatter.
 struct LinesView {
     const double* data;
     Eigen::Index stride;
@@ -50,8 +51,12 @@ public:
     // Column-major convenience: f (N, m) -> (P, m); jets (2q, m).
     Matrix operator()(const MatrixRef& f) const;
     Matrix operator()(const MatrixRef& f, const MatrixRef& jets) const;
+    // Complex column-major convenience: applies the real linear op to real & imag parts.
+    ComplexMatrix operator()(const Eigen::Ref<const ComplexMatrix>& f) const;
+    ComplexMatrix operator()(const Eigen::Ref<const ComplexMatrix>& f,
+                             const Eigen::Ref<const ComplexMatrix>& jets) const;
 
-    // Strided kernel; in, out and jets must share the same orientation.
+    // Strided kernel; supports contiguous, interleaved, or arbitrary positive strides.
     // With accumulate, add to the existing output instead of overwriting it.
     void apply(const LinesView& in, const MutableLinesView& out, const LinesView* jets = nullptr,
                bool accumulate = false) const;
@@ -71,10 +76,14 @@ private:
     // Stores S, banded when its rows have B-spline support.
     void set_spline(const Matrix& spline);
     using ComplexBlock = Eigen::Matrix<std::complex<double>, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
+    using FloatBlock = Eigen::Matrix<float, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
+    using ComplexFloatBlock = Eigen::Matrix<std::complex<float>, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
     // Call-local temporaries reused across blocks, spectral groups and axis slabs.
     struct Workspace {
         Block x, y, y2, given_jets, g, projected, c, real, imag, values, tmp_real;
         ComplexBlock spectrum, spectrum_tmp, spectra;
+        FloatBlock x_f, tmp_f;
+        ComplexFloatBlock spectrum_f, spectrum_tmp_f;
     };
     // y (P, b) for a block of b lines x (N, b) and optional jets (2q, b), all
     // row-major (sample-major), so the kernels are contiguous loops over lines.
@@ -105,6 +114,7 @@ private:
     bool correction_ = true;       // false: spline part only
     bool pass_remainder_ = false;  // order-0 grid derivative: y += r
     Eigen::VectorXcd multiplier_;  // m / N (h), empty when unused
+    Eigen::VectorXcf multiplier_f_;  // float32 multiplier when LineOptions::mixed_precision_fft is enabled
     Matrix modes_real_, modes_imag_;  // E (k, h), empty when unused
     Matrix lift_;                  // L (P, k); empty means identity (k == P)
 };

@@ -62,19 +62,23 @@ Eigen::VectorXcd inverse_power(const detail::LineData& d, int k) {
 }
 
 void check_points(const detail::LineData& d, const Vector& points, const char* what) {
-    const double lo = d.x(0), hi = d.x(d.size() - 1);
+    const double lo = d.x(0);
+    const double hi = d.periodic ? (d.x(0) + d.dx * static_cast<double>(d.size())) : d.x(d.size() - 1);
     for (Eigen::Index i = 0; i < points.size(); ++i)
         if (!(points(i) >= lo && points(i) <= hi))
-            throw std::invalid_argument(std::string(what) + " must lie in [x[0], x[-1]]");
+            throw std::invalid_argument(std::string(what) + " must lie in the line domain");
 }
 
 }  // namespace
 
+Line Line::periodic(const Vector& x, bool mixed_precision_fft) {
+    LineOptions o;
+    o.periodic = true;
+    o.mixed_precision_fft = mixed_precision_fft;
+    return Line(x, o);
+}
+
 Line::Line(const Vector& x, const LineOptions& o) {
-    require_integer("degree", o.degree, 1);
-    const int q = o.constraint_order.value_or(o.endpoint_method == EndpointMethod::FiniteDifference
-                                                  ? std::min(4, o.degree - 1) : o.degree - 1);
-    require_integer("constraint_order", q, 0);
     const Eigen::Index N = x.size();
     if (N < 2 || !x.allFinite()) throw std::invalid_argument("x must be a finite real 1D grid with at least two points");
     // Mean spacing; the tolerance allows for rounding of large coordinates.
@@ -86,6 +90,39 @@ Line::Line(const Vector& x, const LineOptions& o) {
         if (!(s > 0) || std::abs(s - spacing0) > tolerance)
             throw std::invalid_argument("x must be strictly increasing and uniformly spaced");
     }
+
+    auto d = std::make_shared<detail::LineData>();
+    d->x = x;
+    d->dx = spacing0;
+    d->periodic = o.periodic;
+    d->mixed_precision_fft = o.mixed_precision_fft && detail::FFT::has_float_backend();
+    // numpy.fft.fftfreq ordering: [0, 1, ..., ceil(N/2)-1, -floor(N/2), ..., -1] / (N dx).
+    d->omega.resize(N);
+    const Eigen::Index positive = (N - 1) / 2 + 1;
+    for (Eigen::Index j = 0; j < N; ++j) {
+        const double f = j < positive ? static_cast<double>(j) : static_cast<double>(j - N);
+        d->omega(j) = 2 * M_PI * f / (N * spacing0);
+    }
+    d->fft = std::make_unique<detail::FFT>(static_cast<int>(N));
+
+    if (o.periodic) {
+        d->weights = Vector::Constant(N, spacing0);
+        d->kkt_rcond = 1.0;
+        d->basis.resize(N, 0);
+        d->constraint.resize(0, 0);
+        d->gram.resize(0, 0);
+        d->kkt.resize(0, 0);
+        d->fit_samples.resize(0, N);
+        d->fit_jets.resize(0, 0);
+        d->jet_map.resize(0, N);
+        d_ = std::move(d);
+        return;
+    }
+
+    require_integer("degree", o.degree, 1);
+    const int q = o.constraint_order.value_or(o.endpoint_method == EndpointMethod::FiniteDifference
+                                                  ? std::min(4, o.degree - 1) : o.degree - 1);
+    require_integer("constraint_order", q, 0);
     if (!o.knots && !o.n_basis && N < o.degree + 1)
         throw std::invalid_argument("a grid of " + std::to_string(N) + " points is too small for degree " +
                                     std::to_string(o.degree) + " (needs at least degree + 1 points)");
@@ -111,7 +148,6 @@ Line::Line(const Vector& x, const LineOptions& o) {
     if (!std::isfinite(o.lam) || o.lam < 0 || !std::isfinite(o.clustering) || o.clustering < 0)
         throw std::invalid_argument("lam and clustering must be finite and nonnegative");
 
-    auto d = std::make_shared<detail::LineData>();
     int n_basis = 0;
     if (!o.knots) {
         // Leave at least two samples per coefficient when the constraints allow it.
@@ -140,12 +176,10 @@ Line::Line(const Vector& x, const LineOptions& o) {
     if (n_basis < 2 * q) throw std::invalid_argument("n_basis must be >= 2*constraint_order");
     if (o.lam == 0 && n_basis > N) throw std::invalid_argument("unregularized fit requires n_basis <= number of samples");
 
-    d->x = x;
     d->degree = o.degree;
     d->q = q;
     d->p = p;
     d->lam = o.lam;
-    d->dx = spacing0;
     d->basis = basis_matrix(d->knots, x, o.degree, 0);
     d->weights = Vector::Constant(N, spacing0);
     d->weights(0) = d->weights(N - 1) = spacing0 / 2;
@@ -170,35 +204,52 @@ Line::Line(const Vector& x, const LineOptions& o) {
     d->kkt.topLeftCorner(n_basis, n_basis) = 2 * (d->gram + o.lam * Matrix::Identity(n_basis, n_basis));
     d->kkt.topRightCorner(n_basis, m) = -d->constraint.transpose();
     d->kkt.bottomLeftCorner(m, n_basis) = d->constraint;
-    const Eigen::PartialPivLU<Matrix> lu(d->kkt);
-    const auto& U = lu.matrixLU();
+
+    // Symmetric Ruiz equilibration (rows and columns) so the KKT system and its
+    // reciprocal condition number are invariant to domain scale L.
+    Vector dr = Vector::Ones(nk), dc = Vector::Ones(nk);
+    Matrix kkt_eq = d->kkt;
+    for (int it = 0; it < 6; ++it) {
+        for (Eigen::Index i = 0; i < nk; ++i) {
+            const double rn = kkt_eq.row(i).cwiseAbs().maxCoeff();
+            if (!(rn > 0.0) || !std::isfinite(rn))
+                throw std::invalid_argument("singular KKT system; use fewer basis functions or positive lam");
+            const double s = 1.0 / std::sqrt(rn);
+            dr(i) *= s;
+            kkt_eq.row(i) *= s;
+        }
+        for (Eigen::Index j = 0; j < nk; ++j) {
+            const double cn = kkt_eq.col(j).cwiseAbs().maxCoeff();
+            if (!(cn > 0.0) || !std::isfinite(cn))
+                throw std::invalid_argument("singular KKT system; use fewer basis functions or positive lam");
+            const double s = 1.0 / std::sqrt(cn);
+            dc(j) *= s;
+            kkt_eq.col(j) *= s;
+        }
+    }
+    const Eigen::PartialPivLU<Matrix> lu_eq(kkt_eq);
+    const auto& U = lu_eq.matrixLU();
     for (Eigen::Index i = 0; i < nk; ++i)
         if (!std::isfinite(U(i, i)) || U(i, i) == 0.0)
             throw std::invalid_argument("singular KKT system; use fewer basis functions or positive lam");
+    d->kkt_rcond = lu_eq.rcond();
+
+    const Matrix inv_eq = lu_eq.solve(Matrix::Identity(nk, nk));
+    const double eq_residual = (kkt_eq * inv_eq - Matrix::Identity(nk, nk)).cwiseAbs().maxCoeff();
+    const Matrix inverse = dc.asDiagonal() * inv_eq * dr.asDiagonal();
+    if (!inverse.allFinite() || !(d->kkt_rcond > 0.0) || !(eq_residual < 1e-3))
+        throw std::invalid_argument("singular or severely ill-conditioned KKT system; use fewer basis functions or positive lam");
 
     d->jet_map = Matrix::Zero(m, N);
     if (q) {
         d->jet_map.topLeftCorner(q, p) = d->blocks.left;
         d->jet_map.bottomRightCorner(q, p) = d->blocks.right;
     }
-    // Fit: c = K (2 W B^T f) + fit_jets g with K, fit_jets the top rows of KKT^{-1}.
-    // The projection is applied first (banded), as a per-call solve would; the
-    // jets stay a separate factor (folding J in cancels entries of size dx^-(q-1)).
-    const Matrix inverse = lu.solve(Matrix::Identity(nk, nk));
     d->fit_inverse = inverse.topLeftCorner(n_basis, n_basis);
     d->fit_jets = inverse.topRightCorner(n_basis, m);
     d->fit_samples = d->fit_inverse * (2 * weighted);
     d->basis_banded = *detail::Banded::from(d->basis, o.degree + 1);
     d->projection = *detail::Banded::from(2 * weighted, N);
-
-    // numpy.fft.fftfreq ordering: [0, 1, ..., ceil(N/2)-1, -floor(N/2), ..., -1] / (N dx).
-    d->omega.resize(N);
-    const Eigen::Index positive = (N - 1) / 2 + 1;
-    for (Eigen::Index j = 0; j < N; ++j) {
-        const double f = j < positive ? static_cast<double>(j) : static_cast<double>(j - N);
-        d->omega(j) = 2 * M_PI * f / (N * spacing0);
-    }
-    d->fft = std::make_unique<detail::FFT>(static_cast<int>(N));
     d_ = std::move(d);
 }
 
@@ -209,6 +260,9 @@ int Line::constraint_order() const { return d_->q; }
 int Line::boundary_points() const { return d_->p; }
 double Line::lam() const { return d_->lam; }
 double Line::spacing() const { return d_->dx; }
+bool Line::is_periodic() const { return d_->periodic; }
+bool Line::mixed_precision_fft() const { return d_->mixed_precision_fft; }
+double Line::kkt_rcond() const { return d_->kkt_rcond; }
 const Vector& Line::x() const { return d_->x; }
 const Vector& Line::knots() const { return d_->knots; }
 const Vector& Line::weights() const { return d_->weights; }
@@ -228,14 +282,15 @@ Op Line::derivative(int order, bool correction) const {
     Op op;
     op.rows_ = op.cols_ = d.size();
     op.line_ = d_;
-    op.set_spline(basis_matrix(d.knots, d.x, d.degree, order));
-    op.correction_ = correction;
+    if (!d.periodic) op.set_spline(basis_matrix(d.knots, d.x, d.degree, order));
+    op.correction_ = d.periodic ? true : correction;
     if (order == 0) {
         op.pass_remainder_ = true;
     } else {
         op.multiplier_.resize(d.size() / 2 + 1);
         for (Eigen::Index j = 0; j < op.multiplier_.size(); ++j)
             op.multiplier_(j) = i_power(d.omega(j), order) / static_cast<double>(d.size());
+        if (d.mixed_precision_fft) op.multiplier_f_ = op.multiplier_.cast<std::complex<float>>();
     }
     return op;
 }
@@ -248,15 +303,18 @@ Op Line::evaluate(const Vector& points, int derivative, bool correction) const {
     op.rows_ = points.size();
     op.cols_ = d.size();
     op.line_ = d_;
-    op.set_spline(basis_matrix(d.knots, points, d.degree, derivative));
-    op.correction_ = correction;
+    if (!d.periodic) op.set_spline(basis_matrix(d.knots, points, d.degree, derivative));
+    op.correction_ = d.periodic ? true : correction;
     const ComplexMatrix E = mode_rows(d, points, derivative);
     op.modes_real_ = E.real();
     op.modes_imag_ = E.imag();
     return op;
 }
 
-Op Line::quadrature() const { return quadrature(d_->x(0), d_->x(d_->size() - 1)); }
+Op Line::quadrature() const {
+    const double hi = d_->periodic ? (d_->x(0) + d_->dx * static_cast<double>(d_->size())) : d_->x(d_->size() - 1);
+    return quadrature(d_->x(0), hi);
+}
 
 Op Line::quadrature(double a, double b) const {
     const detail::LineData& d = *d_;
@@ -268,8 +326,10 @@ Op Line::quadrature(double a, double b) const {
     op.rows_ = 1;
     op.cols_ = n;
     op.line_ = d_;
-    const Matrix ends = spline_primitive(d.knots, Matrix::Identity(nb, nb), bounds, d.degree, 1);
-    op.set_spline(ends.row(1) - ends.row(0));
+    if (!d.periodic) {
+        const Matrix ends = spline_primitive(d.knots, Matrix::Identity(nb, nb), bounds, d.degree, 1);
+        op.set_spline(ends.row(1) - ends.row(0));
+    }
     // Integral of exp(i w (x - x0)) over [a, b] = L exp(i w ((a+b)/2 - x0)) sinc(w L / 2 pi).
     const double length = b - a, middle = (a + b) / 2 - d.x(0);
     const Vector weight = pair_weights(n);
@@ -291,12 +351,13 @@ Op Line::primitive(int order) const {
     Op op;
     op.rows_ = op.cols_ = n;
     op.line_ = d_;
-    op.set_spline(spline_primitive(d.knots, Matrix::Identity(nb, nb), d.x, d.degree, order));
+    if (!d.periodic) op.set_spline(spline_primitive(d.knots, Matrix::Identity(nb, nb), d.x, d.degree, order));
     // Periodic primitive irfft(R / (i w)^order), shifted to vanish at x0, plus the
     // polynomial part of the mean. The shifts are rank-one terms of the form
     // lift * Re(row R): the periodic primitives' values at x0 and the mean R_0 / N.
     const Eigen::VectorXcd multiplier = inverse_power(d, order);
     op.multiplier_ = multiplier / static_cast<double>(n);
+    if (d.mixed_precision_fft) op.multiplier_f_ = op.multiplier_.cast<std::complex<float>>();
     const Vector weight = pair_weights(n);
     const Vector offset = d.x.array() - d.x(0);
     ComplexMatrix E = ComplexMatrix::Zero(order + 1, h);

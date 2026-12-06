@@ -25,6 +25,12 @@ struct LineOptions {
     std::optional<int> chebyshev_modes;   // default degree + 1
     double chebyshev_alpha = 1e-12;
     int chebyshev_penalty_power = 4;
+    // Pure periodic spectral line (endpoint-excluded uniform grid of period N * dx,
+    // no B-spline fit).
+    bool periodic = false;
+    // Run the spectral FFT/iFFT step on the smooth remainder in float32 (fftwf) with
+    // per-block dynamic-range scaling (falls back to double if libfftw3f is absent).
+    bool mixed_precision_fft = false;
 };
 
 class Op;
@@ -34,6 +40,8 @@ class Line {
 public:
     // Throws std::invalid_argument on an invalid grid or options.
     explicit Line(const Vector& x, const LineOptions& options = {});
+    // Convenience constructor for a periodic spectral line (x_j = x_0 + j dx, period N dx).
+    static Line periodic(const Vector& x, bool mixed_precision_fft = false);
 
     int size() const;
     int degree() const;
@@ -42,6 +50,10 @@ public:
     int boundary_points() const;
     double lam() const;
     double spacing() const;
+    bool is_periodic() const;
+    bool mixed_precision_fft() const;
+    // Row-equilibrated reciprocal 1-norm condition number of the KKT matrix (1.0 if periodic).
+    double kkt_rcond() const;
 
     const Vector& x() const;
     const Vector& knots() const;

@@ -30,6 +30,14 @@ struct FFTPlanPair {
     ~FFTPlanPair();
 };
 
+#ifdef BSPF_HAVE_FFTWF
+struct FFTPlanPairF {
+    fftwf_plan r2c = nullptr;
+    fftwf_plan c2r = nullptr;
+    ~FFTPlanPairF();
+};
+#endif
+
 class FFT {
 public:
     explicit FFT(int n) : n_(n) {}
@@ -41,6 +49,10 @@ public:
     void forward(const double* real, std::complex<double>* spectrum, Eigen::Index m, bool interleaved) const;
     // c2r without the 1/n factor; overwrites `spectrum`.
     void backward(std::complex<double>* spectrum, double* real, Eigen::Index m, bool interleaved) const;
+    // Single-precision r2c/c2r for mixed-precision remainder FFT (requires BSPF_HAVE_FFTWF).
+    static bool has_float_backend();
+    void forward_float(const float* real, std::complex<float>* spectrum, Eigen::Index m, bool interleaved) const;
+    void backward_float(std::complex<float>* spectrum, float* real, Eigen::Index m, bool interleaved) const;
     // Galerkin transforms use contiguous columns. c2r consumes its spectrum.
     ComplexMatrix forward(const Matrix& samples) const;
     Matrix backward(ComplexMatrix spectrum) const;
@@ -51,6 +63,11 @@ private:
     int n_;
     mutable std::shared_mutex mutex_;
     mutable std::map<std::pair<Eigen::Index, bool>, std::shared_ptr<const FFTPlanPair>> plans_;
+#ifdef BSPF_HAVE_FFTWF
+    std::shared_ptr<const FFTPlanPairF> plans_f(Eigen::Index m, bool interleaved) const;
+    mutable std::shared_mutex mutex_f_;
+    mutable std::map<std::pair<Eigen::Index, bool>, std::shared_ptr<const FFTPlanPairF>> plans_f_;
+#endif
 };
 
 // A matrix whose nonzeros in each row lie in a contiguous column window
@@ -73,6 +90,9 @@ struct LineData {
     Vector x, knots, weights, omega;
     int degree = 0, q = 0, p = 0;
     double lam = 0.0, dx = 0.0;
+    bool periodic = false;
+    bool mixed_precision_fft = false;
+    double kkt_rcond = 1.0;
     Matrix basis, constraint, gram, kkt, fit_samples, fit_jets, jet_map;
     // Fit as applied: c = fit_inverse (2 W B^T f) + fit_jets g, with the
     // projection 2 B^T W (n_basis, N) banded (each spline's support).

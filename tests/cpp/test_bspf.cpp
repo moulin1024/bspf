@@ -12,6 +12,7 @@
 #include "bspf/grid.hpp"
 #include "bspf/mapped.hpp"
 #include "bspf/multipatch.hpp"
+#include "bspf/solver.hpp"
 
 using bspf::Matrix;
 using bspf::Vector;
@@ -161,9 +162,10 @@ int main() {
         oe.knots = bspf::endpoint_scaled_knots(a, b, 7, 32, 0.02);
         const bspf::Line le(xc, oe);
         const bspf::Op d2e = le.derivative(2);
-        check(max_abs(d2e.matrix() * u_batch - d2e(u_batch)) < 1e-9,
-              "variable-width Banded matches matrix (endpoint knots)",
-              max_abs(d2e.matrix() * u_batch - d2e(u_batch)));
+        const Matrix d2e_batch = d2e(u_batch);
+        const double d2e_rel = max_abs(d2e.matrix() * u_batch - d2e_batch) / max_abs(d2e_batch);
+        check(d2e_rel < 5e-11,
+              "variable-width Banded matches matrix (endpoint knots)", d2e_rel);
     }
 
     // MappedGrid2D: native fused gradient & laplacian (scalar and batched).
@@ -390,6 +392,180 @@ int main() {
         double max_thread_err = 0.0;
         for (double e : thread_errs) max_thread_err = std::max(max_thread_err, e);
         check(max_thread_err == 0.0, "concurrent multi-caller thread safety (4 threads)", max_thread_err);
+    }
+
+    // P2: KKT rcond, periodic Line + mixed Grid, mixed-precision fftwf with extreme scale,
+    //     arbitrary-stride Op::apply, complex fields, and DirichletHelmholtzSolver (1D/2D/3D).
+    {
+        // 1. KKT rcond & small-domain scale invariance
+        const bspf::Line l_tiny(Vector::LinSpaced(65, 0.0, 1e-3));
+        check(l_tiny.kkt_rcond() > 1e-6, "KKT rcond well-conditioned on L=1e-3", l_tiny.kkt_rcond());
+
+        // 2. Periodic Line + mixed periodic/non-periodic 2D Grid
+        const int np = 64;
+        const double L = 2.0 * M_PI;
+        Vector xp(np);
+        for (int i = 0; i < np; ++i) xp(i) = L * static_cast<double>(i) / np;
+        const bspf::Line lp = bspf::Line::periodic(xp);
+        check(lp.is_periodic() && lp.n_basis() == 0 && lp.constraint_order() == 0,
+              "periodic Line metadata", 0.0);
+        Matrix fp(np, 1), exact_dp1(np, 1), exact_dp2(np, 1);
+        for (int i = 0; i < np; ++i) {
+            fp(i, 0) = std::sin(3.0 * xp(i)) + 0.5 * std::cos(5.0 * xp(i));
+            exact_dp1(i, 0) = 3.0 * std::cos(3.0 * xp(i)) - 2.5 * std::sin(5.0 * xp(i));
+            exact_dp2(i, 0) = -9.0 * std::sin(3.0 * xp(i)) - 12.5 * std::cos(5.0 * xp(i));
+        }
+        check(max_abs(lp.derivative(1)(fp) - exact_dp1) < 1e-12,
+              "periodic Line d1 spectral accuracy", max_abs(lp.derivative(1)(fp) - exact_dp1));
+        check(max_abs(lp.derivative(2)(fp) - exact_dp2) < 1e-11,
+              "periodic Line d2 spectral accuracy", max_abs(lp.derivative(2)(fp) - exact_dp2));
+        Matrix fp_pos(np, 1);
+        for (int i = 0; i < np; ++i) fp_pos(i, 0) = 1.5 + std::cos(2.0 * xp(i));
+        const double p_int = lp.quadrature()(fp_pos)(0, 0);
+        check(std::abs(p_int - 1.5 * L) < 1e-13, "periodic Line full-period quadrature", std::abs(p_int - 1.5 * L));
+
+        const Vector y_np = Vector::LinSpaced(41, 0.0, 1.0);
+        const bspf::Grid g_mix({lp, bspf::Line(y_np)});
+        bspf::Field f_mix{{np, 41}, std::vector<double>(np * 41)};
+        for (int i = 0; i < np; ++i)
+            for (int j = 0; j < 41; ++j)
+                f_mix.data[i * 41 + j] = std::sin(2.0 * xp(i)) * std::exp(0.7 * y_np(j));
+        const bspf::Field lap_mix = g_mix.laplacian(f_mix.view());
+        double mix_err = 0.0;
+        for (int i = 0; i < np; ++i)
+            for (int j = 0; j < 41; ++j) {
+                const double ex = (-4.0 + 0.49) * f_mix.data[i * 41 + j];
+                mix_err = std::max(mix_err, std::abs(lap_mix.data[i * 41 + j] - ex));
+            }
+        check(mix_err < 1e-7, "mixed periodic + BSPF 2D Grid::laplacian", mix_err);
+
+        // 3. Mixed-precision fftwf with extreme dynamic range (1e-100 and 1e+100)
+        bspf::LineOptions om;
+        om.mixed_precision_fft = true;
+        const Vector xm = Vector::LinSpaced(96, 0.0, 2.0);
+        const bspf::Line lm_f64(xm);
+        const bspf::Line lm_mix(xm, om);
+        Matrix um(96, 1);
+        for (int i = 0; i < 96; ++i) um(i, 0) = std::sin(3.0 * xm(i)) + std::exp(0.4 * xm(i));
+        const Matrix ref_d2 = lm_f64.derivative(2)(um);
+        const Matrix mix_d2 = lm_mix.derivative(2)(um);
+        const double rel_mix = max_abs(mix_d2 - ref_d2) / max_abs(ref_d2);
+        check(rel_mix < 1e-11, "mixed_precision_fft matches f64 on smooth d2", rel_mix);
+        for (double mag : {1e-100, 1e+100}) {
+            const Matrix scaled = um * mag;
+            const Matrix got = lm_mix.derivative(2)(scaled);
+            const double rel = max_abs(got - ref_d2 * mag) / (max_abs(ref_d2) * mag);
+            check(rel < 1e-10, "mixed_precision_fft dynamic scaling safe", rel);
+        }
+
+        // 4. Arbitrary-stride Op::apply (stride=3, distance=105)
+        const bspf::Line ls(Vector::LinSpaced(33, 0.0, 1.5));
+        const bspf::Op d1s = ls.derivative(1);
+        const Matrix fs_ref = Matrix::Random(33, 5);
+        const Matrix ys_ref = d1s(fs_ref);
+        std::vector<double> in_strided(5 * 105 + 16, -999.0);
+        std::vector<double> out_strided(5 * 105 + 16, 0.0);
+        for (int l = 0; l < 5; ++l)
+            for (int i = 0; i < 33; ++i) in_strided[l * 105 + i * 3] = fs_ref(i, l);
+        d1s.apply({in_strided.data(), 3, 105, 5}, {out_strided.data(), 3, 105, 5});
+        double str_err = 0.0;
+        for (int l = 0; l < 5; ++l)
+            for (int i = 0; i < 33; ++i)
+                str_err = std::max(str_err, std::abs(out_strided[l * 105 + i * 3] - ys_ref(i, l)));
+        check(str_err == 0.0, "Op::apply arbitrary positive (stride, distance)", str_err);
+
+        // 5. Complex fields: 1D Op and 2D Grid::laplacian on exp(i(2x + 3y))
+        const Vector xc2 = Vector::LinSpaced(41, 0.0, 1.5);
+        const Vector yc2 = Vector::LinSpaced(37, 0.0, 1.2);
+        const bspf::Grid gc2({bspf::Line(xc2), bspf::Line(yc2)});
+        bspf::ComplexField cf2{{41, 37}, std::vector<std::complex<double>>(41 * 37)};
+        for (int i = 0; i < 41; ++i)
+            for (int j = 0; j < 37; ++j)
+                cf2.data[i * 37 + j] = std::exp(std::complex<double>(0.0, 2.0 * xc2(i) + 3.0 * yc2(j)));
+        const bspf::ComplexField clap = gc2.laplacian(cf2.view());
+        double c_err = 0.0;
+        for (size_t idx = 0; idx < cf2.data.size(); ++idx)
+            c_err = std::max(c_err, std::abs(clap.data[idx] - (-13.0 * cf2.data[idx])));
+        check(c_err < 1e-6, "2D complex Grid::laplacian on exp(i(2x+3y))", c_err);
+        bspf::ComplexMatrix cm1(41, 2);
+        for (int i = 0; i < 41; ++i) {
+            cm1(i, 0) = std::exp(std::complex<double>(0.0, 2.0 * xc2(i)));
+            cm1(i, 1) = std::exp(std::complex<double>(0.3 * xc2(i), -1.5 * xc2(i)));
+        }
+        const bspf::ComplexMatrix cm1_d1 = gc2.line(0).derivative(1)(cm1);
+        double c1_err = 0.0;
+        for (int i = 0; i < 41; ++i) {
+            c1_err = std::max(c1_err, std::abs(cm1_d1(i, 0) - std::complex<double>(0.0, 2.0) * cm1(i, 0)));
+            c1_err = std::max(c1_err, std::abs(cm1_d1(i, 1) - std::complex<double>(0.3, -1.5) * cm1(i, 1)));
+        }
+        check(c1_err < 1e-8, "1D complex Op::operator() accuracy", c1_err);
+
+        // 6. DirichletHelmholtzSolver: 2D inhomogeneous Poisson + 3D inhomogeneous Helmholtz
+        const Vector sx = Vector::LinSpaced(41, 0.0, 1.0);
+        const Vector sy = Vector::LinSpaced(39, 0.0, 1.2);
+        const bspf::Grid gs2({bspf::Line(sx), bspf::Line(sy)});
+        const bspf::DirichletHelmholtzSolver solver2(gs2);
+        bspf::Field u2_exact{{41, 39}, std::vector<double>(41 * 39)};
+        bspf::Field rhs2{{41, 39}, std::vector<double>(41 * 39)};
+        const double alpha2 = 2.5, beta2 = 0.4;
+        for (int i = 0; i < 41; ++i)
+            for (int j = 0; j < 39; ++j) {
+                const double xv = sx(i), yv = sy(j);
+                const double uval = std::sin(2.0 * xv + 0.3) * std::cos(1.7 * yv - 0.2) + 0.2 * xv * xv;
+                const double lapv = -(4.0 + 2.89) * std::sin(2.0 * xv + 0.3) * std::cos(1.7 * yv - 0.2) + 0.4;
+                u2_exact.data[i * 39 + j] = uval;
+                rhs2.data[i * 39 + j] = alpha2 * uval - beta2 * lapv;
+            }
+        const bspf::FieldView u2_bc = u2_exact.view();
+        const bspf::Field u2_sol = solver2.solve(rhs2.view(), alpha2, beta2, &u2_bc);
+        // Check exact Galerkin discrete residual with boundary laplacian wall_values = (alpha u - rhs) / beta.
+        bspf::Field lap2_walls{{41, 39}, std::vector<double>(41 * 39)};
+        for (size_t idx = 0; idx < lap2_walls.data.size(); ++idx)
+            lap2_walls.data[idx] = (alpha2 * u2_sol.data[idx] - rhs2.data[idx]) / beta2;
+        const bspf::FieldView lw2 = lap2_walls.view();
+        const bspf::Field wlap_sol = gs2.weak_laplacian(u2_sol.view(), &lw2);
+        double res2 = 0.0, ana2 = 0.0;
+        for (int i = 1; i < 40; ++i)
+            for (int j = 1; j < 38; ++j) {
+                const size_t idx = i * 39 + j;
+                res2 = std::max(res2, std::abs((alpha2 * u2_sol.data[idx] - beta2 * wlap_sol.data[idx]) - rhs2.data[idx]));
+                ana2 = std::max(ana2, std::abs(u2_sol.data[idx] - u2_exact.data[idx]));
+            }
+        check(res2 < 1e-10, "2D DirichletHelmholtzSolver exact discrete residual", res2);
+        check(ana2 < 1e-8, "2D DirichletHelmholtzSolver analytic accuracy", ana2);
+
+        // 3D inhomogeneous Poisson (alpha=0, beta=1)
+        const Vector tz = Vector::LinSpaced(25, 0.0, 1.0);
+        const bspf::Grid gs3({bspf::Line(tz), bspf::Line(tz), bspf::Line(tz)});
+        const bspf::DirichletHelmholtzSolver solver3(gs3);
+        const size_t n3 = 25 * 25 * 25;
+        bspf::Field u3_exact{{25, 25, 25}, std::vector<double>(n3)};
+        bspf::Field rhs3{{25, 25, 25}, std::vector<double>(n3)};
+        for (int i = 0; i < 25; ++i)
+            for (int j = 0; j < 25; ++j)
+                for (int k = 0; k < 25; ++k) {
+                    const size_t idx = (i * 25 + j) * 25 + k;
+                    const double uv = std::sin(1.3 * tz(i) + 0.2) * std::cos(1.1 * tz(j)) * std::exp(0.3 * tz(k));
+                    const double lv = (-1.69 - 1.21 + 0.09) * uv;
+                    u3_exact.data[idx] = uv;
+                    rhs3.data[idx] = -lv;
+                }
+        const bspf::FieldView u3_bc = u3_exact.view();
+        const bspf::Field u3_sol = solver3.solve(rhs3.view(), 0.0, 1.0, &u3_bc);
+        bspf::Field lap3_walls{{25, 25, 25}, std::vector<double>(n3)};
+        for (size_t idx = 0; idx < n3; ++idx) lap3_walls.data[idx] = -rhs3.data[idx];
+        const bspf::FieldView lw3 = lap3_walls.view();
+        const bspf::Field wlap3 = gs3.weak_laplacian(u3_sol.view(), &lw3);
+        double res3 = 0.0, ana3 = 0.0;
+        for (int i = 1; i < 24; ++i)
+            for (int j = 1; j < 24; ++j)
+                for (int k = 1; k < 24; ++k) {
+                    const size_t idx = (i * 25 + j) * 25 + k;
+                    res3 = std::max(res3, std::abs(-wlap3.data[idx] - rhs3.data[idx]));
+                    ana3 = std::max(ana3, std::abs(u3_sol.data[idx] - u3_exact.data[idx]));
+                }
+        check(res3 < 1e-10, "3D DirichletHelmholtzSolver Poisson residual", res3);
+        check(ana3 < 1e-8, "3D DirichletHelmholtzSolver Poisson analytic accuracy", ana3);
     }
 
     std::printf("%d failure(s)\n", failures);

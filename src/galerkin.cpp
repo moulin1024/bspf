@@ -128,10 +128,12 @@ struct GalerkinLine::Data {
     std::vector<std::vector<Index>> sample_rows;
     Eigen::Matrix2d wall_schur_inverse;
     Matrix U;                  // low-rank interior mass: M_II = dx (I + U diag(s) U^T)
+    Vector mass_s;             // s (r,): eigenvalues of M_II / dx - I
     Vector shrink;             // s / (1 + s)
     Matrix M_IB;               // (N - 2, 2)
     Matrix extension_walls;    // M_II^{-1} M_IB (N - 2, 2): E u = u_I + this * u_B
     Vector periodic_multiplier;  // -w^2 / N on the half spectrum
+    Eigen::VectorXf periodic_multiplier_f;
     Matrix basis_second;       // B'' at the grid (N, n_basis)
     detail::Banded basis_second_banded;
     Matrix P, Qt;              // W - (D_strong)_I ~ P Qt, (N - 2, s) and (s, N)
@@ -141,6 +143,8 @@ struct GalerkinLine::Data {
     struct Workspace {
         RowBlock x, y, diff, g, projected, c, z;
         ComplexRowBlock spectrum;
+        Eigen::Matrix<float, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor> x_f;
+        Eigen::Matrix<std::complex<float>, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor> spectrum_f;
     };
 
     explicit Data(const Line& l, std::shared_ptr<const detail::LineData> ld)
@@ -342,11 +346,24 @@ struct GalerkinLine::Data {
         y.resize(n, b);
         basis_second_banded.apply(ws.c.data(), y.data(), b, 1.0, false);
         ld.basis_banded.apply(ws.c.data(), x.data(), b, -1.0, true);
-        ws.spectrum.resize(n / 2 + 1, b);
-        ld.fft->forward(x.data(), ws.spectrum.data(), b, true);
-        ws.spectrum = periodic_multiplier.asDiagonal() * ws.spectrum;
-        ld.fft->backward(ws.spectrum.data(), x.data(), b, true);
-        y += x;
+        if (ld.mixed_precision_fft) {
+            const double scale = x.cwiseAbs().maxCoeff();
+            if (scale > 0.0) {
+                const double inv_scale = 1.0 / scale;
+                ws.x_f = (x * inv_scale).cast<float>();
+                ws.spectrum_f.resize(n / 2 + 1, b);
+                ld.fft->forward_float(ws.x_f.data(), ws.spectrum_f.data(), b, true);
+                ws.spectrum_f = periodic_multiplier_f.asDiagonal() * ws.spectrum_f;
+                ld.fft->backward_float(ws.spectrum_f.data(), ws.x_f.data(), b, true);
+                y.noalias() += scale * ws.x_f.cast<double>();
+            }
+        } else {
+            ws.spectrum.resize(n / 2 + 1, b);
+            ld.fft->forward(x.data(), ws.spectrum.data(), b, true);
+            ws.spectrum = periodic_multiplier.asDiagonal() * ws.spectrum;
+            ld.fft->backward(ws.spectrum.data(), x.data(), b, true);
+            y += x;
+        }
         if (P_row.cols()) row_gemm(P_row, ws.z, y.data() + b, b, 1.0);
     }
 
@@ -452,6 +469,8 @@ struct GalerkinLine::Data {
 };
 
 GalerkinLine::GalerkinLine(const Line& line, const GalerkinOptions& options) {
+    if (line.is_periodic())
+        throw std::invalid_argument("GalerkinLine requires a non-periodic Line (use Line::derivative(2) for periodic axes)");
     auto d = std::make_shared<Data>(line, line.d_);
     const Index n = line.size(), degree = line.degree();
     if (n < 4) throw std::invalid_argument("the Galerkin line needs at least 4 points");
@@ -590,12 +609,14 @@ GalerkinLine::GalerkinLine(const Line& line, const GalerkinOptions& options) {
             if (std::abs(eig.eigenvalues()(i)) > std::max(options.mass_tolerance, noise)) keep.push_back(i);
         if (static_cast<Index>(keep.size()) < probes || probes == ni) {
             d->U.resize(ni, static_cast<Index>(keep.size()));
+            d->mass_s.resize(static_cast<Index>(keep.size()));
             d->shrink.resize(static_cast<Index>(keep.size()));
             const Matrix vectors = Q * eig.eigenvectors();
             for (size_t i = 0; i < keep.size(); ++i) {
                 const double s = eig.eigenvalues()(keep[i]);
                 if (!(1 + s > 0)) throw std::runtime_error("Galerkin mass is not positive definite");
                 d->U.col(static_cast<Index>(i)) = vectors.col(keep[i]);
+                d->mass_s(static_cast<Index>(i)) = s;
                 d->shrink(static_cast<Index>(i)) = s / (1 + s);
             }
             break;
@@ -625,6 +646,7 @@ GalerkinLine::GalerkinLine(const Line& line, const GalerkinOptions& options) {
         const double w = 2 * M_PI * static_cast<double>(j) / (n * d->dx);
         d->periodic_multiplier(j) = -w * w / static_cast<double>(n);
     }
+    d->periodic_multiplier_f = d->periodic_multiplier.cast<float>();
     d->basis_second = basis_matrix(t, line.x(), static_cast<int>(degree), 2);
     d->basis_second_banded = *detail::Banded::from(d->basis_second, degree + 1);
     const double scale = std::pow(M_PI / d->dx, 2);
@@ -719,6 +741,39 @@ void GalerkinLine::apply_second_derivative(const double* in, Index before, Index
 }
 
 const Matrix& GalerkinLine::wall_extension() const { return d_->extension_walls; }
+
+void GalerkinLine::interior_eigen(Vector& eigenvalues, Matrix& V, Matrix& V_inv) const {
+    const Data& d = *d_;
+    const Index ni = d.n - 2;
+    const double sdx = std::sqrt(d.dx);
+    const Vector f_pos = (1.0 + d.mass_s.array()).sqrt() - 1.0;
+    const Vector f_neg = (1.0 + d.mass_s.array()).rsqrt() - 1.0;
+
+    auto apply_m_half = [&](const Matrix& X) -> Matrix {
+        Matrix Y = X;
+        if (d.U.cols()) Y.noalias() += d.U * (f_pos.asDiagonal() * (d.U.transpose() * X));
+        Y *= sdx;
+        return Y;
+    };
+    auto apply_m_inv_half = [&](const Matrix& X) -> Matrix {
+        Matrix Y = X;
+        if (d.U.cols()) Y.noalias() += d.U * (f_neg.asDiagonal() * (d.U.transpose() * X));
+        Y /= sdx;
+        return Y;
+    };
+
+    Matrix full = Matrix::Zero(d.n, ni);
+    full.middleRows(1, ni) = apply_m_inv_half(Matrix::Identity(ni, ni));
+    Matrix S = apply_m_half(d.second_derivative(full));
+    S = (0.5 * (S + S.transpose())).eval();
+
+    Eigen::SelfAdjointEigenSolver<Matrix> eig(S);
+    if (eig.info() != Eigen::Success) throw std::runtime_error("Galerkin interior eigendecomposition failed");
+    eigenvalues = eig.eigenvalues();
+    const Matrix& Q = eig.eigenvectors();
+    V = apply_m_inv_half(Q);
+    V_inv = apply_m_half(Q).transpose();
+}
 
 Matrix GalerkinLine::exact_second_derivative(const MatrixRef& u) const {
     if (u.rows() != d_->n) throw std::invalid_argument("expected " + std::to_string(d_->n) + " samples per column");

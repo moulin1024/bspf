@@ -20,11 +20,48 @@ using Rows = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMaj
 using ConstRowsMap = Eigen::Map<const Rows, 0, Stride>;
 using RowsMap = Eigen::Map<Rows, 0, Stride>;
 
-// True when lines are contiguous columns, false when interleaved.
-bool lines_major(Eigen::Index stride, Eigen::Index distance, Eigen::Index count) {
-    if (stride == 1) return true;
-    if (distance == 1 || count == 1) return false;
-    throw std::invalid_argument("lines must be contiguous (stride 1) or interleaved (distance 1)");
+enum class Layout { Contiguous, Interleaved, General };
+
+Layout view_layout(Eigen::Index stride, Eigen::Index distance, Eigen::Index count) {
+    if (stride <= 0 || distance < 0) throw std::invalid_argument("strides must be positive");
+    if (stride == 1) return Layout::Contiguous;
+    if (distance == 1 || count == 1) return Layout::Interleaved;
+    if (distance == 0) throw std::invalid_argument("line distance must be positive");
+    return Layout::General;
+}
+
+void gather_block(const LinesView& v, Eigen::Index rows, Eigen::Index l0, Eigen::Index b,
+                  Layout layout, Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>& dst) {
+    if (layout == Layout::Contiguous) {
+        dst = ConstMap(v.data + l0 * v.distance, rows, b, Stride(v.distance));
+    } else if (layout == Layout::Interleaved) {
+        dst = ConstRowsMap(v.data + l0, rows, b, Stride(v.stride));
+    } else {
+        dst.resize(rows, b);
+        for (Eigen::Index i = 0; i < rows; ++i)
+            for (Eigen::Index l = 0; l < b; ++l)
+                dst(i, l) = v.data[(l0 + l) * v.distance + i * v.stride];
+    }
+}
+
+void scatter_block(const MutableLinesView& v, Eigen::Index rows, Eigen::Index l0, Eigen::Index b,
+                   Layout layout, const Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>& src,
+                   bool accumulate) {
+    if (layout == Layout::Contiguous) {
+        MutableMap dest(v.data + l0 * v.distance, rows, b, Stride(v.distance));
+        if (accumulate) dest += src;
+        else dest = src;
+    } else if (layout == Layout::Interleaved) {
+        RowsMap dest(v.data + l0, rows, b, Stride(v.stride));
+        if (accumulate) dest += src;
+        else dest = src;
+    } else {
+        for (Eigen::Index i = 0; i < rows; ++i)
+            for (Eigen::Index l = 0; l < b; ++l) {
+                double& cell = v.data[(l0 + l) * v.distance + i * v.stride];
+                cell = accumulate ? (cell + src(i, l)) : src(i, l);
+            }
+    }
 }
 
 }  // namespace
@@ -55,41 +92,74 @@ void Op::compute(Block& x, Block& y, const Block* jets, Workspace& ws, ComplexBl
                  Eigen::Index l0) const {
     const detail::LineData& d = *line_;
     const Eigen::Index b = x.cols(), q = d.q, p = d.p, nb = d.n_basis();
-    if (!jets && q) {
-        // Estimated jets from the endpoint windows only (J is zero elsewhere).
-        ws.g.resize(2 * q, b);
-        ws.g.row(0) = x.row(0);
-        ws.g.row(q) = x.row(x.rows() - 1);
-        if (q > 1) {
-            // Derivative weights annihilate constants. Center each window
-            // before applying weights of size dx^-k, especially at high order.
-            ws.given_jets = x.topRows(p).rowwise() - x.row(0);
-            ws.g.middleRows(1, q - 1).noalias() = d.blocks.left.bottomRows(q - 1) * ws.given_jets;
-            ws.given_jets = x.bottomRows(p).rowwise() - x.row(x.rows() - 1);
-            ws.g.bottomRows(q - 1).noalias() = d.blocks.right.bottomRows(q - 1) * ws.given_jets;
+    if (jets_only_) {
+        if (!jets && q) {
+            ws.g.resize(2 * q, b);
+            ws.g.row(0) = x.row(0);
+            ws.g.row(q) = x.row(x.rows() - 1);
+            if (q > 1) {
+                ws.given_jets = x.topRows(p).rowwise() - x.row(0);
+                ws.g.middleRows(1, q - 1).noalias() = d.blocks.left.bottomRows(q - 1) * ws.given_jets;
+                ws.given_jets = x.bottomRows(p).rowwise() - x.row(x.rows() - 1);
+                ws.g.bottomRows(q - 1).noalias() = d.blocks.right.bottomRows(q - 1) * ws.given_jets;
+            }
+        }
+        if (!jets && !q) ws.g.resize(0, b);
+        y = jets ? *jets : ws.g;
+        return;
+    }
+
+    if (d.periodic) {
+        if (pass_remainder_) {
+            y = x;
+            return;
+        }
+        y.setZero(rows_, b);
+    } else {
+        if (!jets && q) {
+            ws.g.resize(2 * q, b);
+            ws.g.row(0) = x.row(0);
+            ws.g.row(q) = x.row(x.rows() - 1);
+            if (q > 1) {
+                ws.given_jets = x.topRows(p).rowwise() - x.row(0);
+                ws.g.middleRows(1, q - 1).noalias() = d.blocks.left.bottomRows(q - 1) * ws.given_jets;
+                ws.given_jets = x.bottomRows(p).rowwise() - x.row(x.rows() - 1);
+                ws.g.bottomRows(q - 1).noalias() = d.blocks.right.bottomRows(q - 1) * ws.given_jets;
+            }
+        }
+        if (!jets && !q) ws.g.resize(0, b);
+        const Block& jet_values = jets ? *jets : ws.g;
+        // Fit: c = K (2 B^T W x) + G g.
+        ws.projected.resize(nb, b);
+        d.projection.apply(x.data(), ws.projected.data(), b, 1.0, false);
+        ws.c.noalias() = d.fit_inverse * ws.projected;
+        if (q) ws.c.noalias() += d.fit_jets * jet_values;
+        y.resize(rows_, b);
+        if (spline_banded_) spline_banded_->apply(ws.c.data(), y.data(), b, 1.0, false);
+        else y.noalias() = spline_ * ws.c;
+        if (!correction_) return;
+        // The gathered samples are no longer needed after fitting.
+        d.basis_banded.apply(ws.c.data(), x.data(), b, -1.0, true);
+        if (pass_remainder_) {  // irfft(rfft(r)) = r
+            y += x;
+            return;
         }
     }
-    if (!jets && !q) ws.g.resize(0, b);
-    const Block& jet_values = jets ? *jets : ws.g;
-    if (jets_only_) {
-        y = jet_values;  // (2q, b), also when q == 0
+
+    // Mixed-precision float32 FFT fast path (with dynamic-range scaling to prevent f32 underflow/overflow).
+    if (d.mixed_precision_fft && multiplier_f_.size() && !modes_real_.size()) {
+        const double scale = x.cwiseAbs().maxCoeff();
+        if (scale == 0.0) return;
+        const double inv_scale = 1.0 / scale;
+        ws.x_f = (x * inv_scale).cast<float>();
+        ws.spectrum_f.resize(cols_ / 2 + 1, b);
+        d.fft->forward_float(ws.x_f.data(), ws.spectrum_f.data(), b, true);
+        ws.spectrum_f = multiplier_f_.asDiagonal() * ws.spectrum_f;
+        d.fft->backward_float(ws.spectrum_f.data(), ws.x_f.data(), b, true);
+        y.noalias() += scale * ws.x_f.cast<double>();
         return;
     }
-    // Fit: c = K (2 B^T W x) + G g.
-    ws.projected.resize(nb, b);
-    d.projection.apply(x.data(), ws.projected.data(), b, 1.0, false);
-    ws.c.noalias() = d.fit_inverse * ws.projected;
-    if (q) ws.c.noalias() += d.fit_jets * jet_values;
-    y.resize(rows_, b);
-    if (spline_banded_) spline_banded_->apply(ws.c.data(), y.data(), b, 1.0, false);
-    else y.noalias() = spline_ * ws.c;
-    if (!correction_) return;
-    // The gathered samples are no longer needed after fitting.
-    d.basis_banded.apply(ws.c.data(), x.data(), b, -1.0, true);
-    if (pass_remainder_) {  // irfft(rfft(r)) = r
-        y += x;
-        return;
-    }
+
     ws.spectrum.resize(cols_ / 2 + 1, b);
     d.fft->forward(x.data(), ws.spectrum.data(), b, true);
     if (modes_real_.size()) {
@@ -146,13 +216,47 @@ Matrix Op::operator()(const MatrixRef& f, const MatrixRef& jets) const {
     return y;
 }
 
+ComplexMatrix Op::operator()(const Eigen::Ref<const ComplexMatrix>& f) const {
+    if (f.rows() != cols_)
+        throw std::invalid_argument("expected " + std::to_string(cols_) + " samples per line, got " + std::to_string(f.rows()));
+    const Eigen::Index m = f.cols();
+    Matrix stacked(cols_, 2 * m);
+    stacked.leftCols(m) = f.real();
+    stacked.rightCols(m) = f.imag();
+    const Matrix out = (*this)(stacked);
+    ComplexMatrix result(rows_, m);
+    result.real() = out.leftCols(m);
+    result.imag() = out.rightCols(m);
+    return result;
+}
+
+ComplexMatrix Op::operator()(const Eigen::Ref<const ComplexMatrix>& f,
+                             const Eigen::Ref<const ComplexMatrix>& jets) const {
+    if (f.rows() != cols_)
+        throw std::invalid_argument("expected " + std::to_string(cols_) + " samples per line, got " + std::to_string(f.rows()));
+    if (jets.rows() != jet_count() || jets.cols() != f.cols())
+        throw std::invalid_argument("jets must have shape (" + std::to_string(jet_count()) + ", " +
+                                    std::to_string(f.cols()) + ")");
+    const Eigen::Index m = f.cols();
+    Matrix stacked(cols_, 2 * m), stacked_j(jet_count(), 2 * m);
+    stacked.leftCols(m) = f.real();
+    stacked.rightCols(m) = f.imag();
+    stacked_j.leftCols(m) = jets.real();
+    stacked_j.rightCols(m) = jets.imag();
+    const Matrix out = (*this)(stacked, stacked_j);
+    ComplexMatrix result(rows_, m);
+    result.real() = out.leftCols(m);
+    result.imag() = out.rightCols(m);
+    return result;
+}
+
 void Op::apply(const LinesView& in, const MutableLinesView& out, const LinesView* jets, bool accumulate) const {
     const Eigen::Index m = in.count;
     if (out.count != m || (jets && jets->count != m)) throw std::invalid_argument("line counts differ");
     if (m == 0) return;
-    const bool major = lines_major(in.stride, in.distance, m);
-    if (lines_major(out.stride, out.distance, m) != major || (jets && lines_major(jets->stride, jets->distance, m) != major))
-        throw std::invalid_argument("input, output and jets must share one orientation");
+    (void)view_layout(in.stride, in.distance, m);
+    (void)view_layout(out.stride, out.distance, m);
+    if (jets) (void)view_layout(jets->stride, jets->distance, m);
 
     const Eigen::Index block = block_size();
     const Eigen::Index volume = m * std::max(rows_, cols_);
@@ -199,42 +303,77 @@ void Op::compute_pair(const Op& first, const Op& second, Block& x, Block& y1, Bl
                       const Block* jets, Workspace& ws) {
     const detail::LineData& d = *first.line_;
     const Eigen::Index b = x.cols(), q = d.q, p = d.p, nb = d.n_basis();
-    if (!jets && q) {
-        ws.g.resize(2 * q, b);
-        ws.g.row(0) = x.row(0);
-        ws.g.row(q) = x.row(x.rows() - 1);
-        if (q > 1) {
-            ws.given_jets = x.topRows(p).rowwise() - x.row(0);
-            ws.g.middleRows(1, q - 1).noalias() = d.blocks.left.bottomRows(q - 1) * ws.given_jets;
-            ws.given_jets = x.bottomRows(p).rowwise() - x.row(x.rows() - 1);
-            ws.g.bottomRows(q - 1).noalias() = d.blocks.right.bottomRows(q - 1) * ws.given_jets;
+    if (d.periodic) {
+        y1.setZero(first.rows_, b);
+        y2.setZero(second.rows_, b);
+        if (first.pass_remainder_) y1 = x;
+        if (second.pass_remainder_) y2 = x;
+    } else {
+        if (!jets && q) {
+            ws.g.resize(2 * q, b);
+            ws.g.row(0) = x.row(0);
+            ws.g.row(q) = x.row(x.rows() - 1);
+            if (q > 1) {
+                ws.given_jets = x.topRows(p).rowwise() - x.row(0);
+                ws.g.middleRows(1, q - 1).noalias() = d.blocks.left.bottomRows(q - 1) * ws.given_jets;
+                ws.given_jets = x.bottomRows(p).rowwise() - x.row(x.rows() - 1);
+                ws.g.bottomRows(q - 1).noalias() = d.blocks.right.bottomRows(q - 1) * ws.given_jets;
+            }
         }
+        if (!jets && !q) ws.g.resize(0, b);
+        const Block& jet_values = jets ? *jets : ws.g;
+
+        ws.projected.resize(nb, b);
+        d.projection.apply(x.data(), ws.projected.data(), b, 1.0, false);
+        ws.c.noalias() = d.fit_inverse * ws.projected;
+        if (q) ws.c.noalias() += d.fit_jets * jet_values;
+
+        y1.resize(first.rows_, b);
+        if (first.spline_banded_) first.spline_banded_->apply(ws.c.data(), y1.data(), b, 1.0, false);
+        else y1.noalias() = first.spline_ * ws.c;
+
+        y2.resize(second.rows_, b);
+        if (second.spline_banded_) second.spline_banded_->apply(ws.c.data(), y2.data(), b, 1.0, false);
+        else y2.noalias() = second.spline_ * ws.c;
+
+        if (!first.correction_ && !second.correction_) return;
+        // Shared remainder r = x - B c in place.
+        d.basis_banded.apply(ws.c.data(), x.data(), b, -1.0, true);
+        if (first.correction_ && first.pass_remainder_) y1 += x;
+        if (second.correction_ && second.pass_remainder_) y2 += x;
     }
-    if (!jets && !q) ws.g.resize(0, b);
-    const Block& jet_values = jets ? *jets : ws.g;
-
-    ws.projected.resize(nb, b);
-    d.projection.apply(x.data(), ws.projected.data(), b, 1.0, false);
-    ws.c.noalias() = d.fit_inverse * ws.projected;
-    if (q) ws.c.noalias() += d.fit_jets * jet_values;
-
-    y1.resize(first.rows_, b);
-    if (first.spline_banded_) first.spline_banded_->apply(ws.c.data(), y1.data(), b, 1.0, false);
-    else y1.noalias() = first.spline_ * ws.c;
-
-    y2.resize(second.rows_, b);
-    if (second.spline_banded_) second.spline_banded_->apply(ws.c.data(), y2.data(), b, 1.0, false);
-    else y2.noalias() = second.spline_ * ws.c;
-
-    if (!first.correction_ && !second.correction_) return;
-    // Shared remainder r = x - B c in place.
-    d.basis_banded.apply(ws.c.data(), x.data(), b, -1.0, true);
-    if (first.correction_ && first.pass_remainder_) y1 += x;
-    if (second.correction_ && second.pass_remainder_) y2 += x;
 
     const bool need_fft1 = first.correction_ && !first.pass_remainder_ && first.multiplier_.size() > 0;
     const bool need_fft2 = second.correction_ && !second.pass_remainder_ && second.multiplier_.size() > 0;
     if (!need_fft1 && !need_fft2) return;
+
+    if (d.mixed_precision_fft) {
+        const double scale = x.cwiseAbs().maxCoeff();
+        if (scale == 0.0) return;
+        const double inv_scale = 1.0 / scale;
+        ws.x_f = (x * inv_scale).cast<float>();
+        ws.spectrum_f.resize(first.cols_ / 2 + 1, b);
+        d.fft->forward_float(ws.x_f.data(), ws.spectrum_f.data(), b, true);
+        if (need_fft1 && need_fft2) {
+            ws.spectrum_tmp_f.noalias() = first.multiplier_f_.asDiagonal() * ws.spectrum_f;
+            ws.tmp_f.resize(first.cols_, b);
+            d.fft->backward_float(ws.spectrum_tmp_f.data(), ws.tmp_f.data(), b, true);
+            y1.noalias() += scale * ws.tmp_f.cast<double>();
+
+            ws.spectrum_f = second.multiplier_f_.asDiagonal() * ws.spectrum_f;
+            d.fft->backward_float(ws.spectrum_f.data(), ws.x_f.data(), b, true);
+            y2.noalias() += scale * ws.x_f.cast<double>();
+        } else if (need_fft1) {
+            ws.spectrum_f = first.multiplier_f_.asDiagonal() * ws.spectrum_f;
+            d.fft->backward_float(ws.spectrum_f.data(), ws.x_f.data(), b, true);
+            y1.noalias() += scale * ws.x_f.cast<double>();
+        } else {
+            ws.spectrum_f = second.multiplier_f_.asDiagonal() * ws.spectrum_f;
+            d.fft->backward_float(ws.spectrum_f.data(), ws.x_f.data(), b, true);
+            y2.noalias() += scale * ws.x_f.cast<double>();
+        }
+        return;
+    }
 
     ws.spectrum.resize(first.cols_ / 2 + 1, b);
     d.fft->forward(x.data(), ws.spectrum.data(), b, true);
@@ -263,7 +402,10 @@ void Op::apply_pair_with_workspace(const Op& first, const Op& second, const Line
                                    const LinesView* jets, Workspace& ws) {
     const Eigen::Index m = in.count, J = first.jet_count();
     if (m == 0) return;
-    const bool major = lines_major(in.stride, in.distance, m);
+    const Layout in_layout = view_layout(in.stride, in.distance, m);
+    const Layout out1_layout = view_layout(out1.stride, out1.distance, m);
+    const Layout out2_layout = view_layout(out2.stride, out2.distance, m);
+    const Layout j_layout = jets ? view_layout(jets->stride, jets->distance, m) : Layout::Contiguous;
     const Eigen::Index block = first.block_size();
     Block& x = ws.x;
     Block& y1 = ws.y;
@@ -271,21 +413,11 @@ void Op::apply_pair_with_workspace(const Op& first, const Op& second, const Line
     Block& g = ws.given_jets;
     for (Eigen::Index l0 = 0; l0 < m; l0 += block) {
         const Eigen::Index b = std::min(block, m - l0);
-        if (major) {
-            x = ConstMap(in.data + l0 * in.distance, first.cols_, b, Stride(in.distance));
-            if (jets) g = ConstMap(jets->data + l0 * jets->distance, J, b, Stride(jets->distance));
-        } else {
-            x = ConstRowsMap(in.data + l0, first.cols_, b, Stride(in.stride));
-            if (jets) g = ConstRowsMap(jets->data + l0, J, b, Stride(jets->stride));
-        }
+        gather_block(in, first.cols_, l0, b, in_layout, x);
+        if (jets) gather_block(*jets, J, l0, b, j_layout, g);
         compute_pair(first, second, x, y1, y2, jets ? &g : nullptr, ws);
-        if (major) {
-            MutableMap(out1.data + l0 * out1.distance, first.rows_, b, Stride(out1.distance)) = y1;
-            MutableMap(out2.data + l0 * out2.distance, second.rows_, b, Stride(out2.distance)) = y2;
-        } else {
-            RowsMap(out1.data + l0, first.rows_, b, Stride(out1.stride)) = y1;
-            RowsMap(out2.data + l0, second.rows_, b, Stride(out2.stride)) = y2;
-        }
+        scatter_block(out1, first.rows_, l0, b, out1_layout, y1, false);
+        scatter_block(out2, second.rows_, l0, b, out2_layout, y2, false);
     }
 }
 
@@ -301,12 +433,10 @@ void Op::apply_pair(const Op& first, const Op& second, const LinesView& in,
     if (out1.count != m || out2.count != m || (jets && jets->count != m))
         throw std::invalid_argument("line counts differ");
     if (m == 0) return;
-    const bool major = lines_major(in.stride, in.distance, m);
-    if (lines_major(out1.stride, out1.distance, m) != major ||
-        lines_major(out2.stride, out2.distance, m) != major ||
-        (jets && lines_major(jets->stride, jets->distance, m) != major)) {
-        throw std::invalid_argument("input, outputs and jets must share one orientation");
-    }
+    (void)view_layout(in.stride, in.distance, m);
+    (void)view_layout(out1.stride, out1.distance, m);
+    (void)view_layout(out2.stride, out2.distance, m);
+    if (jets) (void)view_layout(jets->stride, jets->distance, m);
     const Eigen::Index block = first.block_size();
     const Eigen::Index volume = m * first.cols_;
     constexpr Eigen::Index parallel_threshold = 32768;
@@ -335,9 +465,9 @@ void Op::apply_with_workspace(const LinesView& in, const MutableLinesView& out, 
     const Eigen::Index m = in.count, J = jet_count();
     if (out.count != m || (jets && jets->count != m)) throw std::invalid_argument("line counts differ");
     if (m == 0) return;
-    const bool major = lines_major(in.stride, in.distance, m);
-    if (lines_major(out.stride, out.distance, m) != major || (jets && lines_major(jets->stride, jets->distance, m) != major))
-        throw std::invalid_argument("input, output and jets must share one orientation");
+    const Layout in_layout = view_layout(in.stride, in.distance, m);
+    const Layout out_layout = view_layout(out.stride, out.distance, m);
+    const Layout j_layout = jets ? view_layout(jets->stride, jets->distance, m) : Layout::Contiguous;
     // Bound the deferred spectral products to cache-sized groups. Whole-volume
     // spectra (plus real/imaginary copies) overwhelm cache for 3D fields.
     const Eigen::Index block = block_size();
@@ -365,28 +495,14 @@ void Op::apply_with_workspace(const LinesView& in, const MutableLinesView& out, 
     if (deferred) spectra.resize(cols_ / 2 + 1, m);
     for (Eigen::Index l0 = 0; l0 < m; l0 += block) {
         const Eigen::Index b = std::min(block, m - l0);
-        if (major) {
-            x = ConstMap(in.data + l0 * in.distance, cols_, b, Stride(in.distance));
-            if (jets) g = ConstMap(jets->data + l0 * jets->distance, J, b, Stride(jets->distance));
-        } else {
-            x = ConstRowsMap(in.data + l0, cols_, b, Stride(in.stride));
-            if (jets) g = ConstRowsMap(jets->data + l0, J, b, Stride(jets->stride));
-        }
+        gather_block(in, cols_, l0, b, in_layout, x);
+        if (jets) gather_block(*jets, J, l0, b, j_layout, g);
         compute(x, y, jets ? &g : nullptr, ws, deferred ? &spectra : nullptr, l0);
-        if (major) {
-            MutableMap dest(out.data + l0 * out.distance, rows_, b, Stride(out.distance));
-            if (accumulate) dest += y;
-            else dest = y;
-        } else {
-            RowsMap dest(out.data + l0, rows_, b, Stride(out.stride));
-            if (accumulate) dest += y;
-            else dest = y;
-        }
+        scatter_block(out, rows_, l0, b, out_layout, y, accumulate);
     }
     if (deferred) {
         mode_values(spectra, ws);
-        if (major) MutableMap(out.data, rows_, m, Stride(out.distance)) += ws.values;
-        else RowsMap(out.data, rows_, m, Stride(out.stride)) += ws.values;
+        scatter_block(out, rows_, 0, m, out_layout, ws.values, true);
     }
 }
 

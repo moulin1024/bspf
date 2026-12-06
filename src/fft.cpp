@@ -66,6 +66,73 @@ void FFT::backward(std::complex<double>* spectrum, double* real, Eigen::Index m,
     fftw_execute_dft_c2r(p->c2r, reinterpret_cast<fftw_complex*>(spectrum), real);
 }
 
+bool FFT::has_float_backend() {
+#ifdef BSPF_HAVE_FFTWF
+    return true;
+#else
+    return false;
+#endif
+}
+
+#ifdef BSPF_HAVE_FFTWF
+FFTPlanPairF::~FFTPlanPairF() {
+    std::lock_guard<std::mutex> lock(planner_mutex());
+    if (r2c) fftwf_destroy_plan(r2c);
+    if (c2r) fftwf_destroy_plan(c2r);
+}
+
+std::shared_ptr<const FFTPlanPairF> FFT::plans_f(Eigen::Index m, bool interleaved) const {
+    {
+        std::shared_lock<std::shared_mutex> read_lock(mutex_f_);
+        auto it = plans_f_.find({m, interleaved});
+        if (it != plans_f_.end()) return it->second;
+    }
+    std::unique_lock<std::shared_mutex> write_lock(mutex_f_);
+    auto it = plans_f_.find({m, interleaved});
+    if (it != plans_f_.end()) return it->second;
+
+    auto pair = std::make_shared<FFTPlanPairF>();
+    {
+        std::lock_guard<std::mutex> lock(planner_mutex());
+        const int n = n_, h = n / 2 + 1, howmany = static_cast<int>(m);
+        const int stride = interleaved ? howmany : 1;
+        const int real_dist = interleaved ? 1 : n, complex_dist = interleaved ? 1 : h;
+        float* real = fftwf_alloc_real(static_cast<size_t>(n) * m);
+        fftwf_complex* spectrum = fftwf_alloc_complex(static_cast<size_t>(h) * m);
+        const unsigned flags = FFTW_ESTIMATE | FFTW_UNALIGNED;
+        pair->r2c = fftwf_plan_many_dft_r2c(1, &n, howmany, real, nullptr, stride, real_dist, spectrum, nullptr, stride,
+                                            complex_dist, flags);
+        pair->c2r = fftwf_plan_many_dft_c2r(1, &n, howmany, spectrum, nullptr, stride, complex_dist, real, nullptr,
+                                            stride, real_dist, flags | FFTW_DESTROY_INPUT);
+        fftwf_free(real);
+        fftwf_free(spectrum);
+    }
+    if (!pair->r2c || !pair->c2r) throw std::runtime_error("FFTWF planning failed");
+    if (plans_f_.size() >= max_cached_plans) plans_f_.clear();
+    plans_f_.emplace(std::make_pair(m, interleaved), pair);
+    return pair;
+}
+
+void FFT::forward_float(const float* real, std::complex<float>* spectrum, Eigen::Index m, bool interleaved) const {
+    if (m == 0) return;
+    auto p = plans_f(m, interleaved);
+    fftwf_execute_dft_r2c(p->r2c, const_cast<float*>(real), reinterpret_cast<fftwf_complex*>(spectrum));
+}
+
+void FFT::backward_float(std::complex<float>* spectrum, float* real, Eigen::Index m, bool interleaved) const {
+    if (m == 0) return;
+    auto p = plans_f(m, interleaved);
+    fftwf_execute_dft_c2r(p->c2r, reinterpret_cast<fftwf_complex*>(spectrum), real);
+}
+#else
+void FFT::forward_float(const float*, std::complex<float>*, Eigen::Index, bool) const {
+    throw std::runtime_error("FFTW3 float backend (fftw3f) was not linked");
+}
+void FFT::backward_float(std::complex<float>*, float*, Eigen::Index, bool) const {
+    throw std::runtime_error("FFTW3 float backend (fftw3f) was not linked");
+}
+#endif
+
 ComplexMatrix FFT::forward(const Matrix& samples) const {
     ComplexMatrix spectrum(n_ / 2 + 1, samples.cols());
     forward(samples.data(), spectrum.data(), samples.cols(), false);

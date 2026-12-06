@@ -91,6 +91,10 @@ public:
                                  double* out, bool accumulate) const;
     // M_II^{-1} M_IB (N - 2, 2): E u = u_I + this * [u_0; u_{N-1}].
     const Matrix& wall_extension() const;
+    // Real eigendecomposition of the interior Dirichlet operator W_II = V diag(lambda) V^{-1},
+    // computed via the symmetric negative-definite similarity S = M_II^{1/2} W_II M_II^{-1/2}.
+    // Returns eigenvalues (N-2, all < 0), V (N-2, N-2), and V_inv (N-2, N-2).
+    void interior_eigen(Vector& eigenvalues, Matrix& V, Matrix& V_inv) const;
 
     // One line: in[i * in_stride] -> out[i * out_stride] (out has N - 2 entries).
     void second_derivative(const double* in, Eigen::Index in_stride, double* out, Eigen::Index out_stride) const;
