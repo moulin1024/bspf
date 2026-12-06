@@ -8,6 +8,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <shared_mutex>
 #include <vector>
 #include <utility>
 
@@ -23,10 +24,16 @@ std::mutex& planner_mutex();
 // (n, m) data and (h, m) spectra) or interleaved (row-major: line l at offset l,
 // stride m). FFTW's planner is not thread-safe, execution with new arrays is:
 // plans are created once per (m, layout) under a process-wide mutex and reused.
+struct FFTPlanPair {
+    fftw_plan r2c = nullptr;
+    fftw_plan c2r = nullptr;
+    ~FFTPlanPair();
+};
+
 class FFT {
 public:
     explicit FFT(int n) : n_(n) {}
-    ~FFT();
+    ~FFT() = default;
     FFT(const FFT&) = delete;
     FFT& operator=(const FFT&) = delete;
 
@@ -39,10 +46,11 @@ public:
     Matrix backward(ComplexMatrix spectrum) const;
 
 private:
-    std::pair<fftw_plan, fftw_plan> plans(Eigen::Index m, bool interleaved) const;
+    std::shared_ptr<const FFTPlanPair> plans(Eigen::Index m, bool interleaved) const;
+    static constexpr size_t max_cached_plans = 64;
     int n_;
-    mutable std::mutex mutex_;
-    mutable std::map<std::pair<Eigen::Index, bool>, std::pair<fftw_plan, fftw_plan>> plans_;  // (r2c, c2r)
+    mutable std::shared_mutex mutex_;
+    mutable std::map<std::pair<Eigen::Index, bool>, std::shared_ptr<const FFTPlanPair>> plans_;
 };
 
 // A matrix whose nonzeros in each row lie in a contiguous column window

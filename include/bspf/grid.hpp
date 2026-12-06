@@ -37,6 +37,13 @@ void apply_along(const Op& op, const FieldView& in, double* out, int axis,
                  const double* jets = nullptr, bool accumulate = false);
 Field apply_along(const Op& op, const FieldView& in, int axis, const double* jets = nullptr);
 
+// Fused pair along `axis` for two grid derivative ops from the same Line
+// (shares one endpoint jet estimate, one B-spline fit, one remainder, and one rfft).
+void apply_along_pair(const Op& first, const Op& second, const FieldView& in,
+                      double* out1, double* out2, int axis, const double* jets = nullptr);
+std::pair<Field, Field> apply_along_pair(const Op& first, const Op& second, const FieldView& in,
+                                         int axis, const double* jets = nullptr);
+
 class Grid {
 public:
     explicit Grid(std::vector<Line> lines);  // one to four axes
@@ -53,8 +60,9 @@ public:
 
     // Mixed partial d^{orders[0]}_x d^{orders[1]}_y ... (one entry per axis).
     Field partial(const FieldView& f, const std::vector<int>& orders) const;
-    // Sum direct second partials into one output allocation.
+    // Sum direct second partials into one output allocation (or caller buffer).
     Field laplacian(const FieldView& f) const;
+    void laplacian_into(const FieldView& f, std::span<double> output) const;
     // Energy-stable (Galerkin) Laplacian with Dirichlet walls. Interior values
     //     sum_a W_a (x)_{b != a} E_b u  -  (x)_b E_b w
     // where w holds `wall_values` on the walls and zeros inside: the walls' values
@@ -63,6 +71,8 @@ public:
     // `wall_values` (zero when omitted). Its homogeneous spectrum is real and
     // negative for any endpoint jets. Cost O(N log N + N r) per line.
     Field weak_laplacian(const FieldView& f, const FieldView* wall_values = nullptr) const;
+    void weak_laplacian_into(const FieldView& f, std::span<double> output,
+                             const FieldView* wall_values = nullptr) const;
     const GalerkinLine& galerkin(int axis) const;  // cached per axis
     // Values (or per-axis derivatives) on the tensor mesh coordinates[0] x coordinates[1] x ...
     Field interpolate(const FieldView& f, const std::vector<Vector>& coordinates,

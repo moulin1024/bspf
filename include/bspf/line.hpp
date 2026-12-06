@@ -71,6 +71,7 @@ public:
     Op jets() const;
 
 private:
+    friend class GalerkinLine;
     std::shared_ptr<const detail::LineData> d_;
 };
 

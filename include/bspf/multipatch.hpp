@@ -114,6 +114,10 @@ private:
     // Reference derivative of patch p's own field along axis, extended by ghosts.
     Field reference_derivative(int p, int axis, int order, const FieldView& own, const std::vector<double>* low,
                                const std::vector<double>* high) const;
+    // Fused orders (1, 2) along axis, sharing one ghost padding, one fit, and one rfft.
+    std::pair<Field, Field> reference_derivative_pair(int p, int axis, const FieldView& own,
+                                                      const std::vector<double>* low,
+                                                      const std::vector<double>* high) const;
     std::vector<Field> physical(const std::vector<FieldView>& f, int order_x, int order_y,
                                 bool laplacian_mode = false) const;
     void check(const std::vector<FieldView>& f) const;

@@ -10,6 +10,8 @@
 #include <stdexcept>
 #include <string>
 
+#include "parallel.hpp"
+
 namespace bspf {
 
 namespace {
@@ -407,6 +409,57 @@ Field MultiPatch2D::reference_derivative(int p, int axis, int order, const Field
     return out;
 }
 
+std::pair<Field, Field> MultiPatch2D::reference_derivative_pair(int p, int axis, const FieldView& own,
+                                                                const std::vector<double>* low,
+                                                                const std::vector<double>* high) const {
+    const Extension& ext = extensions_[p][axis];
+    const MappedGrid2D& A = patches_[p];
+    if (!ext.low && !ext.high)
+        return apply_along_pair(A.reference().derivative(axis, 1), A.reference().derivative(axis, 2), own, axis);
+    const Index n0 = A.shape()[0], n1 = A.shape()[1];
+    const Index batch = element_count(own.shape) / (n0 * n1);
+    const Index lo = ext.low, hi = ext.high, n = A.shape()[axis];
+    Field extended;
+    extended.shape = own.shape;
+    extended.shape[axis] = n + lo + hi;
+    extended.data.resize(static_cast<size_t>(element_count(extended.shape)));
+    const Index e1 = extended.shape[1];
+    auto at = [&](Index i, Index j) { return extended.data.data() + (i * e1 + j) * batch; };
+    for (Index i = 0; i < n0; ++i)
+        for (Index j = 0; j < n1; ++j) {
+            const double* src = own.data + (i * n1 + j) * batch;
+            double* dst = axis == 0 ? at(i + lo, j) : at(i, j + lo);
+            std::copy(src, src + batch, dst);
+        }
+    const Index n_t = A.shape()[1 - axis];
+    for (Index k = 0; k < n_t; ++k) {
+        for (Index m = 1; m <= lo; ++m) {
+            const size_t q = static_cast<size_t>((k * lo + (m - 1)) * batch);
+            double* dst = axis == 0 ? at(lo - m, k) : at(k, lo - m);
+            std::copy(low->begin() + q, low->begin() + q + batch, dst);
+        }
+        for (Index m = 1; m <= hi; ++m) {
+            const size_t q = static_cast<size_t>((k * hi + (m - 1)) * batch);
+            double* dst = axis == 0 ? at(lo + n - 1 + m, k) : at(k, lo + n - 1 + m);
+            std::copy(high->begin() + q, high->begin() + q + batch, dst);
+        }
+    }
+    auto [full1, full2] = apply_along_pair(*ext.derivative[1], *ext.derivative[2], extended.view(), axis);
+    const size_t n_own = static_cast<size_t>(element_count(own.shape));
+    Field out1{own.shape, std::vector<double>(n_own)};
+    Field out2{own.shape, std::vector<double>(n_own)};
+    const Index f1 = full1.shape[1];
+    for (Index i = 0; i < n0; ++i)
+        for (Index j = 0; j < n1; ++j) {
+            const Index si = axis == 0 ? i + lo : i, sj = axis == 1 ? j + lo : j;
+            const size_t src_off = static_cast<size_t>((si * f1 + sj) * batch);
+            const size_t dst_off = static_cast<size_t>((i * n1 + j) * batch);
+            std::copy(full1.data.data() + src_off, full1.data.data() + src_off + batch, out1.data.data() + dst_off);
+            std::copy(full2.data.data() + src_off, full2.data.data() + src_off + batch, out2.data.data() + dst_off);
+        }
+    return {std::move(out1), std::move(out2)};
+}
+
 std::vector<Field> MultiPatch2D::physical(const std::vector<FieldView>& f, int order_x, int order_y,
                                           bool laplacian_mode) const {
     const int P = patch_count(), order = laplacian_mode ? 2 : (order_x + order_y);
@@ -415,31 +468,40 @@ std::vector<Field> MultiPatch2D::physical(const std::vector<FieldView>& f, int o
         if (!(end ? ext.high : ext.low)) return std::nullopt;
         return ghost_values(p, axis, end, f);
     };
-    // Compute ghost samples and reference first partials ONCE per patch so second-order
-    // operators reuse them both for neighbour physical gradients (f_xieta ghosts) and
-    // for the final chain rule.
-    struct PatchFirst {
-        std::optional<std::vector<double>> l0, h0, l1, h1;
-        Field f_s, f_e;
-    };
-    std::vector<PatchFirst> fp(static_cast<size_t>(P));
-    for (int p = 0; p < P; ++p) {
-        PatchFirst& cur = fp[static_cast<size_t>(p)];
-        cur.l0 = ghosts(p, 0, 0);
-        cur.h0 = ghosts(p, 0, 1);
-        cur.l1 = ghosts(p, 1, 0);
-        cur.h1 = ghosts(p, 1, 1);
-        cur.f_s = reference_derivative(p, 0, 1, f[p], cur.l0 ? &*cur.l0 : nullptr, cur.h0 ? &*cur.h0 : nullptr);
-        cur.f_e = reference_derivative(p, 1, 1, f[p], cur.l1 ? &*cur.l1 : nullptr, cur.h1 ? &*cur.h1 : nullptr);
-    }
     if (order == 1) {
-        std::vector<Field> out;
-        out.reserve(static_cast<size_t>(P));
-        for (int p = 0; p < P; ++p)
-            out.push_back(patches_[p].chain_rule(order_x, order_y, fp[static_cast<size_t>(p)].f_s,
-                                                 fp[static_cast<size_t>(p)].f_e));
+        std::vector<Field> out(static_cast<size_t>(P));
+        detail::parallel_for(P, [&](Index p0, Index p1) {
+            for (Index pi = p0; pi < p1; ++pi) {
+                const int p = static_cast<int>(pi);
+                const auto l0 = ghosts(p, 0, 0), h0 = ghosts(p, 0, 1);
+                const auto l1 = ghosts(p, 1, 0), h1 = ghosts(p, 1, 1);
+                const Field f_s = reference_derivative(p, 0, 1, f[p], l0 ? &*l0 : nullptr, h0 ? &*h0 : nullptr);
+                const Field f_e = reference_derivative(p, 1, 1, f[p], l1 ? &*l1 : nullptr, h1 ? &*h1 : nullptr);
+                out[static_cast<size_t>(p)] = patches_[p].chain_rule(order_x, order_y, f_s, f_e);
+            }
+        });
         return out;
     }
+    // Order 2 (or Laplacian): compute (f_s, f_ss) and (f_e, f_ee) via fused pairs once per patch.
+    struct PatchRef {
+        Field f_s, f_ss, f_e, f_ee;
+    };
+    std::vector<PatchRef> ref(static_cast<size_t>(P));
+    detail::parallel_for(P, [&](Index p0, Index p1) {
+        for (Index pi = p0; pi < p1; ++pi) {
+            const int p = static_cast<int>(pi);
+            const auto l0 = ghosts(p, 0, 0), h0 = ghosts(p, 0, 1);
+            const auto l1 = ghosts(p, 1, 0), h1 = ghosts(p, 1, 1);
+            auto [fs, fss] = reference_derivative_pair(p, 0, f[p], l0 ? &*l0 : nullptr, h0 ? &*h0 : nullptr);
+            auto [fe, fee] = reference_derivative_pair(p, 1, f[p], l1 ? &*l1 : nullptr, h1 ? &*h1 : nullptr);
+            PatchRef& cur = ref[static_cast<size_t>(p)];
+            cur.f_s = std::move(fs);
+            cur.f_ss = std::move(fss);
+            cur.f_e = std::move(fe);
+            cur.f_ee = std::move(fee);
+        }
+    });
+
     // Physical gradient of all patches from the already-computed first partials:
     // supplies the ghosts of f_xi beyond eta-faces when both axes cross interfaces.
     std::vector<Field> gx, gy;
@@ -448,15 +510,16 @@ std::vector<Field> MultiPatch2D::physical(const std::vector<FieldView>& f, int o
     for (int p = 0; p < P; ++p)
         need_gradient |= (extensions_[p][0].low || extensions_[p][0].high) && (extensions_[p][1].low || extensions_[p][1].high);
     if (need_gradient) {
-        std::vector<Field> raw_x, raw_y;
-        raw_x.reserve(static_cast<size_t>(P));
-        raw_y.reserve(static_cast<size_t>(P));
-        for (int p = 0; p < P; ++p) {
-            auto [dx, dy] = patches_[p].chain_rule_gradient(fp[static_cast<size_t>(p)].f_s,
-                                                            fp[static_cast<size_t>(p)].f_e);
-            raw_x.push_back(std::move(dx));
-            raw_y.push_back(std::move(dy));
-        }
+        std::vector<Field> raw_x(static_cast<size_t>(P)), raw_y(static_cast<size_t>(P));
+        detail::parallel_for(P, [&](Index p0, Index p1) {
+            for (Index pi = p0; pi < p1; ++pi) {
+                const int p = static_cast<int>(pi);
+                auto [dx, dy] = patches_[p].chain_rule_gradient(ref[static_cast<size_t>(p)].f_s,
+                                                                ref[static_cast<size_t>(p)].f_e);
+                raw_x[static_cast<size_t>(p)] = std::move(dx);
+                raw_y[static_cast<size_t>(p)] = std::move(dy);
+            }
+        });
         std::vector<FieldView> rxv, ryv;
         rxv.reserve(static_cast<size_t>(P));
         ryv.reserve(static_cast<size_t>(P));
@@ -473,31 +536,31 @@ std::vector<Field> MultiPatch2D::physical(const std::vector<FieldView>& f, int o
             gyv.push_back(gy[p].view());
         }
     }
-    std::vector<Field> out;
-    out.reserve(static_cast<size_t>(P));
-    for (int p = 0; p < P; ++p) {
-        const PatchFirst& cur = fp[static_cast<size_t>(p)];
-        const Field f_ss = reference_derivative(p, 0, 2, f[p], cur.l0 ? &*cur.l0 : nullptr, cur.h0 ? &*cur.h0 : nullptr);
-        const Field f_ee = reference_derivative(p, 1, 2, f[p], cur.l1 ? &*cur.l1 : nullptr, cur.h1 ? &*cur.h1 : nullptr);
-        const bool ghosts0 = extensions_[p][0].low || extensions_[p][0].high;
-        const bool ghosts1 = extensions_[p][1].low || extensions_[p][1].high;
-        Field f_se;
-        if (!ghosts1) {
-            f_se = reference_derivative(p, 1, 1, cur.f_s.view(), nullptr, nullptr);   // inner along axis 0 (with ghosts)
-        } else if (!ghosts0) {
-            f_se = reference_derivative(p, 0, 1, cur.f_e.view(), nullptr, nullptr);   // inner along axis 1 (with ghosts)
-        } else {
-            // Ghosts of f_xi beyond the eta-faces from the neighbours' physical gradient.
-            std::optional<std::vector<double>> a, b;
-            if (extensions_[p][1].low) a = ghost_values(p, 1, 0, gxv, 0, &gyv);
-            if (extensions_[p][1].high) b = ghost_values(p, 1, 1, gxv, 0, &gyv);
-            f_se = reference_derivative(p, 1, 1, cur.f_s.view(), a ? &*a : nullptr, b ? &*b : nullptr);
+    std::vector<Field> out(static_cast<size_t>(P));
+    detail::parallel_for(P, [&](Index p0, Index p1) {
+        for (Index pi = p0; pi < p1; ++pi) {
+            const int p = static_cast<int>(pi);
+            const PatchRef& cur = ref[static_cast<size_t>(p)];
+            const bool ghosts0 = extensions_[p][0].low || extensions_[p][0].high;
+            const bool ghosts1 = extensions_[p][1].low || extensions_[p][1].high;
+            Field f_se;
+            if (!ghosts1) {
+                f_se = reference_derivative(p, 1, 1, cur.f_s.view(), nullptr, nullptr);
+            } else if (!ghosts0) {
+                f_se = reference_derivative(p, 0, 1, cur.f_e.view(), nullptr, nullptr);
+            } else {
+                std::optional<std::vector<double>> a, b;
+                if (extensions_[p][1].low) a = ghost_values(p, 1, 0, gxv, 0, &gyv);
+                if (extensions_[p][1].high) b = ghost_values(p, 1, 1, gxv, 0, &gyv);
+                f_se = reference_derivative(p, 1, 1, cur.f_s.view(), a ? &*a : nullptr, b ? &*b : nullptr);
+            }
+            if (laplacian_mode)
+                out[static_cast<size_t>(p)] = patches_[p].chain_rule_laplacian(cur.f_s, cur.f_e, cur.f_ss, f_se, cur.f_ee);
+            else
+                out[static_cast<size_t>(p)] = patches_[p].chain_rule(order_x, order_y, cur.f_s, cur.f_e,
+                                                                     &cur.f_ss, &f_se, &cur.f_ee);
         }
-        if (laplacian_mode)
-            out.push_back(patches_[p].chain_rule_laplacian(cur.f_s, cur.f_e, f_ss, f_se, f_ee));
-        else
-            out.push_back(patches_[p].chain_rule(order_x, order_y, cur.f_s, cur.f_e, &f_ss, &f_se, &f_ee));
-    }
+    });
     return out;
 }
 
@@ -598,29 +661,33 @@ std::pair<std::vector<Field>, std::vector<Field>> MultiPatch2D::gradient(const s
                                                                          bool average) const {
     check(f);
     const int P = patch_count();
-    std::vector<Field> gx, gy;
-    gx.reserve(static_cast<size_t>(P));
-    gy.reserve(static_cast<size_t>(P));
+    std::vector<Field> gx(static_cast<size_t>(P)), gy(static_cast<size_t>(P));
     if (overlap_ == 0) {
-        for (int p = 0; p < P; ++p) {
-            auto [dx, dy] = patches_[p].gradient(f[p]);
-            gx.push_back(std::move(dx));
-            gy.push_back(std::move(dy));
-        }
+        detail::parallel_for(P, [&](Index p0, Index p1) {
+            for (Index pi = p0; pi < p1; ++pi) {
+                const int p = static_cast<int>(pi);
+                auto [dx, dy] = patches_[p].gradient(f[p]);
+                gx[static_cast<size_t>(p)] = std::move(dx);
+                gy[static_cast<size_t>(p)] = std::move(dy);
+            }
+        });
     } else {
         auto ghosts = [&](int p, int axis, int end) -> std::optional<std::vector<double>> {
             const Extension& ext = extensions_[p][axis];
             if (!(end ? ext.high : ext.low)) return std::nullopt;
             return ghost_values(p, axis, end, f);
         };
-        for (int p = 0; p < P; ++p) {
-            const auto l0 = ghosts(p, 0, 0), h0 = ghosts(p, 0, 1), l1 = ghosts(p, 1, 0), h1 = ghosts(p, 1, 1);
-            const Field f_s = reference_derivative(p, 0, 1, f[p], l0 ? &*l0 : nullptr, h0 ? &*h0 : nullptr);
-            const Field f_e = reference_derivative(p, 1, 1, f[p], l1 ? &*l1 : nullptr, h1 ? &*h1 : nullptr);
-            auto [dx, dy] = patches_[p].chain_rule_gradient(f_s, f_e);
-            gx.push_back(std::move(dx));
-            gy.push_back(std::move(dy));
-        }
+        detail::parallel_for(P, [&](Index p0, Index p1) {
+            for (Index pi = p0; pi < p1; ++pi) {
+                const int p = static_cast<int>(pi);
+                const auto l0 = ghosts(p, 0, 0), h0 = ghosts(p, 0, 1), l1 = ghosts(p, 1, 0), h1 = ghosts(p, 1, 1);
+                const Field f_s = reference_derivative(p, 0, 1, f[p], l0 ? &*l0 : nullptr, h0 ? &*h0 : nullptr);
+                const Field f_e = reference_derivative(p, 1, 1, f[p], l1 ? &*l1 : nullptr, h1 ? &*h1 : nullptr);
+                auto [dx, dy] = patches_[p].chain_rule_gradient(f_s, f_e);
+                gx[static_cast<size_t>(p)] = std::move(dx);
+                gy[static_cast<size_t>(p)] = std::move(dy);
+            }
+        });
     }
     if (!average) return {std::move(gx), std::move(gy)};
     std::vector<FieldView> xv, yv;
@@ -637,8 +704,14 @@ std::vector<Field> MultiPatch2D::laplacian(const std::vector<FieldView>& f, bool
     check(f);
     std::vector<Field> out;
     if (overlap_ == 0) {
-        out.reserve(f.size());
-        for (int p = 0; p < patch_count(); ++p) out.push_back(patches_[p].laplacian(f[p]));
+        const int P = patch_count();
+        out.resize(static_cast<size_t>(P));
+        detail::parallel_for(P, [&](Index p0, Index p1) {
+            for (Index pi = p0; pi < p1; ++pi) {
+                const int p = static_cast<int>(pi);
+                out[static_cast<size_t>(p)] = patches_[p].laplacian(f[p]);
+            }
+        });
     } else {
         out = physical(f, 0, 0, true);
     }

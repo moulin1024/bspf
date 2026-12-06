@@ -14,13 +14,14 @@ option(BSPF_NATIVE "Compile for the host CPU (-march=native / -mcpu=native)" ON)
 option(BSPF_BLAS "Use a CBLAS dgemm (Accelerate, OpenBLAS, ...) for the large dense products, if found" ON)
 
 find_package(Eigen3 REQUIRED NO_MODULE)
+find_package(Threads REQUIRED)
 find_path(FFTW3_INCLUDE_DIR fftw3.h REQUIRED)
 find_library(FFTW3_LIBRARY fftw3 REQUIRED)
 
-add_library(bspf STATIC src/bspline.cpp src/endpoints.cpp src/fft.cpp src/line.cpp src/op.cpp src/grid.cpp src/galerkin.cpp src/mapped.cpp src/multipatch.cpp)
+add_library(bspf STATIC src/bspline.cpp src/endpoints.cpp src/fft.cpp src/parallel.cpp src/line.cpp src/op.cpp src/grid.cpp src/galerkin.cpp src/mapped.cpp src/multipatch.cpp)
 add_library(bspf::bspf ALIAS bspf)
 target_include_directories(bspf PUBLIC include ${FFTW3_INCLUDE_DIR})
-target_link_libraries(bspf PUBLIC Eigen3::Eigen ${FFTW3_LIBRARY})
+target_link_libraries(bspf PUBLIC Eigen3::Eigen Threads::Threads ${FFTW3_LIBRARY})
 target_compile_options(bspf PRIVATE -Wall -Wextra)
 if(BSPF_BLAS)
   # Optional: the Galerkin correction's GEMMs run 3-6x faster in an optimized BLAS

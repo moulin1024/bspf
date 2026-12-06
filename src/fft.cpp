@@ -11,52 +11,59 @@ std::mutex& planner_mutex() {
     return m;
 }
 
-FFT::~FFT() {
+FFTPlanPair::~FFTPlanPair() {
     std::lock_guard<std::mutex> lock(planner_mutex());
-    for (auto& entry : plans_) {
-        fftw_destroy_plan(entry.second.first);
-        fftw_destroy_plan(entry.second.second);
-    }
+    if (r2c) fftw_destroy_plan(r2c);
+    if (c2r) fftw_destroy_plan(c2r);
 }
 
-std::pair<fftw_plan, fftw_plan> FFT::plans(Eigen::Index m, bool interleaved) const {
-    std::lock_guard<std::mutex> own(mutex_);
+std::shared_ptr<const FFTPlanPair> FFT::plans(Eigen::Index m, bool interleaved) const {
+    {
+        std::shared_lock<std::shared_mutex> read_lock(mutex_);
+        auto it = plans_.find({m, interleaved});
+        if (it != plans_.end()) return it->second;
+    }
+    std::unique_lock<std::shared_mutex> write_lock(mutex_);
     auto it = plans_.find({m, interleaved});
     if (it != plans_.end()) return it->second;
-    std::lock_guard<std::mutex> lock(planner_mutex());
-    const int n = n_, h = n / 2 + 1, howmany = static_cast<int>(m);
-    // Contiguous: line stride 1, lines n (h) apart. Interleaved: stride m, lines 1 apart.
-    const int stride = interleaved ? howmany : 1;
-    const int real_dist = interleaved ? 1 : n, complex_dist = interleaved ? 1 : h;
-    double* real = fftw_alloc_real(static_cast<size_t>(n) * m);
-    fftw_complex* spectrum = fftw_alloc_complex(static_cast<size_t>(h) * m);
-    // Estimate planning: plans are made lazily per batch size on the apply path,
-    // and measured planning was not faster here (bench/bench_bspf).
-    const unsigned flags = FFTW_ESTIMATE | FFTW_UNALIGNED;
-    fftw_plan r2c = fftw_plan_many_dft_r2c(1, &n, howmany, real, nullptr, stride, real_dist, spectrum, nullptr, stride,
+
+    auto pair = std::make_shared<FFTPlanPair>();
+    {
+        std::lock_guard<std::mutex> lock(planner_mutex());
+        const int n = n_, h = n / 2 + 1, howmany = static_cast<int>(m);
+        // Contiguous: line stride 1, lines n (h) apart. Interleaved: stride m, lines 1 apart.
+        const int stride = interleaved ? howmany : 1;
+        const int real_dist = interleaved ? 1 : n, complex_dist = interleaved ? 1 : h;
+        double* real = fftw_alloc_real(static_cast<size_t>(n) * m);
+        fftw_complex* spectrum = fftw_alloc_complex(static_cast<size_t>(h) * m);
+        // Estimate planning: plans are made lazily per batch size on the apply path,
+        // and measured planning was not faster here (bench/bench_bspf).
+        const unsigned flags = FFTW_ESTIMATE | FFTW_UNALIGNED;
+        pair->r2c = fftw_plan_many_dft_r2c(1, &n, howmany, real, nullptr, stride, real_dist, spectrum, nullptr, stride,
                                            complex_dist, flags);
-    fftw_plan c2r = fftw_plan_many_dft_c2r(1, &n, howmany, spectrum, nullptr, stride, complex_dist, real, nullptr,
+        pair->c2r = fftw_plan_many_dft_c2r(1, &n, howmany, spectrum, nullptr, stride, complex_dist, real, nullptr,
                                            stride, real_dist, flags | FFTW_DESTROY_INPUT);
-    fftw_free(real);
-    fftw_free(spectrum);
-    if (!r2c || !c2r) {
-        if (r2c) fftw_destroy_plan(r2c);
-        if (c2r) fftw_destroy_plan(c2r);
-        throw std::runtime_error("FFTW planning failed");
+        fftw_free(real);
+        fftw_free(spectrum);
     }
-    return plans_.emplace(std::make_pair(m, interleaved), std::make_pair(r2c, c2r)).first->second;
+    if (!pair->r2c || !pair->c2r) throw std::runtime_error("FFTW planning failed");
+    if (plans_.size() >= max_cached_plans) plans_.clear();
+    plans_.emplace(std::make_pair(m, interleaved), pair);
+    return pair;
 }
 
 void FFT::forward(const double* real, std::complex<double>* spectrum, Eigen::Index m, bool interleaved) const {
     if (m == 0) return;
+    auto p = plans(m, interleaved);
     // Out-of-place r2c preserves its input.
-    fftw_execute_dft_r2c(plans(m, interleaved).first, const_cast<double*>(real), reinterpret_cast<fftw_complex*>(spectrum));
+    fftw_execute_dft_r2c(p->r2c, const_cast<double*>(real), reinterpret_cast<fftw_complex*>(spectrum));
 }
 
 void FFT::backward(std::complex<double>* spectrum, double* real, Eigen::Index m, bool interleaved) const {
     if (m == 0) return;
+    auto p = plans(m, interleaved);
     // c2r keeps only the real part of the zero and Nyquist bins, as Re(ifft) of the full spectrum does.
-    fftw_execute_dft_c2r(plans(m, interleaved).second, reinterpret_cast<fftw_complex*>(spectrum), real);
+    fftw_execute_dft_c2r(p->c2r, reinterpret_cast<fftw_complex*>(spectrum), real);
 }
 
 ComplexMatrix FFT::forward(const Matrix& samples) const {

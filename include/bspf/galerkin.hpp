@@ -85,6 +85,10 @@ public:
     // Block kernels for the grid: y (N, b) receives W u in rows 1..N-2 (rows 0 and
     // N-1 are scratch); `y` is reused across calls to avoid allocations.
     void second_derivative_into(const Matrix& u, Matrix& y) const;
+    // Apply W along an axis of a C-ordered field directly using banded spline +
+    // call-local workspaces, writing (or accumulating) into `out` (axis length N - 2).
+    void apply_second_derivative(const double* in, Eigen::Index before, Eigen::Index after,
+                                 double* out, bool accumulate) const;
     // M_II^{-1} M_IB (N - 2, 2): E u = u_I + this * [u_0; u_{N-1}].
     const Matrix& wall_extension() const;
 

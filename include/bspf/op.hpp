@@ -56,9 +56,16 @@ public:
     void apply(const LinesView& in, const MutableLinesView& out, const LinesView* jets = nullptr,
                bool accumulate = false) const;
 
+    // Fused pair application for two grid derivative ops compiled from the same Line:
+    // shares one endpoint jet estimate, one B-spline fit, one remainder, and one rfft.
+    static void apply_pair(const Op& first, const Op& second, const LinesView& in,
+                           const MutableLinesView& out1, const MutableLinesView& out2,
+                           const LinesView* jets = nullptr);
+
 private:
     friend class Line;
     friend void apply_along(const Op&, const FieldView&, double*, int, const double*, bool);
+    friend void apply_along_pair(const Op&, const Op&, const FieldView&, double*, double*, int, const double*);
     using Block = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
     Op() = default;
     // Stores S, banded when its rows have B-spline support.
@@ -66,8 +73,8 @@ private:
     using ComplexBlock = Eigen::Matrix<std::complex<double>, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
     // Call-local temporaries reused across blocks, spectral groups and axis slabs.
     struct Workspace {
-        Block x, y, given_jets, g, projected, c, real, imag, values;
-        ComplexBlock spectrum, spectra;
+        Block x, y, y2, given_jets, g, projected, c, real, imag, values, tmp_real;
+        ComplexBlock spectrum, spectrum_tmp, spectra;
     };
     // y (P, b) for a block of b lines x (N, b) and optional jets (2q, b), all
     // row-major (sample-major), so the kernels are contiguous loops over lines.
@@ -76,8 +83,13 @@ private:
     // and the mode rows are applied later to all lines at once.
     void compute(Block& x, Block& y, const Block* jets, Workspace& ws,
                  ComplexBlock* spectra = nullptr, Eigen::Index l0 = 0) const;
+    static void compute_pair(const Op& first, const Op& second, Block& x, Block& y1, Block& y2,
+                             const Block* jets, Workspace& ws);
     void apply_with_workspace(const LinesView& in, const MutableLinesView& out,
                               const LinesView* jets, bool accumulate, Workspace& ws) const;
+    static void apply_pair_with_workspace(const Op& first, const Op& second, const LinesView& in,
+                                          const MutableLinesView& out1, const MutableLinesView& out2,
+                                          const LinesView* jets, Workspace& ws);
     Eigen::Index block_size() const;
     // Point evaluations and integrals apply their mode rows to many lines at once.
     bool defers_modes() const;

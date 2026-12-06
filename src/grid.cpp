@@ -12,6 +12,8 @@
 #include <tuple>
 #include <vector>
 
+#include "parallel.hpp"
+
 namespace bspf {
 
 using Index = Eigen::Index;
@@ -44,36 +46,53 @@ void apply_along(const Op& op, const FieldView& in, double* out, int axis, const
         op.apply({in.data, 1, n, before}, {out, 1, P, before}, jets ? &g : nullptr, accumulate);
         return;
     }
-    // Keep scratch storage across slabs; it belongs to this call, not the op.
-    Op::Workspace workspace;
+    if (before == 1) {  // outermost axis: one slab of `after` interleaved lines (parallelized inside Op::apply)
+        const LinesView g{jets, after, 1, after};
+        op.apply({in.data, after, 1, after}, {out, after, 1, after}, jets ? &g : nullptr, accumulate);
+        return;
+    }
+    const Index volume = before * n * after;
+    constexpr Index parallel_threshold = 32768;
     // With only a few trailing components, combine adjacent slabs. This lets
     // short strided lines share one spline product and one pair of FFTs.
     const Index slabs_per_block = std::min(before, op.block_size() / after);
     if (slabs_per_block > 1 && !jets && op.multiplier_.size() && !op.defers_modes()) {
-        for (Index first = 0; first < before; first += slabs_per_block) {
-            const Index slabs = std::min(before - first, slabs_per_block);
-            workspace.x.resize(n, slabs * after);
-            for (Index s = 0; s < slabs; ++s) {
-                const double* src = in.data + (first + s) * n * after;
-                workspace.x.middleCols(s * after, after) = Eigen::Map<const Op::Block>(src, n, after);
+        const Index num_groups = (before + slabs_per_block - 1) / slabs_per_block;
+        auto run_groups = [&](Index g0, Index g1) {
+            Op::Workspace workspace;
+            for (Index gi = g0; gi < g1; ++gi) {
+                const Index first = gi * slabs_per_block;
+                const Index slabs = std::min(before - first, slabs_per_block);
+                workspace.x.resize(n, slabs * after);
+                for (Index s = 0; s < slabs; ++s) {
+                    const double* src = in.data + (first + s) * n * after;
+                    workspace.x.middleCols(s * after, after) = Eigen::Map<const Op::Block>(src, n, after);
+                }
+                op.compute(workspace.x, workspace.y, nullptr, workspace);
+                for (Index s = 0; s < slabs; ++s) {
+                    double* dst = out + (first + s) * P * after;
+                    Eigen::Map<Op::Block> slab(dst, P, after);
+                    const auto block = workspace.y.middleCols(s * after, after);
+                    if (accumulate) slab += block;
+                    else slab = block;
+                }
             }
-            op.compute(workspace.x, workspace.y, nullptr, workspace);
-            for (Index s = 0; s < slabs; ++s) {
-                double* dst = out + (first + s) * P * after;
-                Eigen::Map<Op::Block> slab(dst, P, after);
-                const auto block = workspace.y.middleCols(s * after, after);
-                if (accumulate) slab += block;
-                else slab = block;
-            }
-        }
+        };
+        if (volume >= parallel_threshold && num_groups > 1) detail::parallel_for(num_groups, run_groups);
+        else run_groups(0, num_groups);
         return;
     }
     // Each slab of `after` interleaved lines is one GEMM (or one batched FFT).
-    for (Eigen::Index l = 0; l < before; ++l) {
-        const LinesView g{jets ? jets + l * J * after : nullptr, after, 1, after};
-        op.apply_with_workspace({in.data + l * n * after, after, 1, after}, {out + l * P * after, after, 1, after},
-                                jets ? &g : nullptr, accumulate, workspace);
-    }
+    auto run_slabs = [&](Index l0, Index l1) {
+        Op::Workspace workspace;
+        for (Eigen::Index l = l0; l < l1; ++l) {
+            const LinesView g{jets ? jets + l * J * after : nullptr, after, 1, after};
+            op.apply_with_workspace({in.data + l * n * after, after, 1, after}, {out + l * P * after, after, 1, after},
+                                    jets ? &g : nullptr, accumulate, workspace);
+        }
+    };
+    if (volume >= parallel_threshold && before > 1) detail::parallel_for(before, run_slabs);
+    else run_slabs(0, before);
 }
 
 Field apply_along(const Op& op, const FieldView& in, int axis, const double* jets) {
@@ -84,6 +103,81 @@ Field apply_along(const Op& op, const FieldView& in, int axis, const double* jet
     out.data.resize(static_cast<size_t>(element_count(out.shape)));
     apply_along(op, in, out.data.data(), axis, jets);
     return out;
+}
+
+void apply_along_pair(const Op& first, const Op& second, const FieldView& in,
+                      double* out1, double* out2, int axis, const double* jets) {
+    const int ndim = static_cast<int>(in.shape.size());
+    if (axis < 0 || axis >= ndim) throw std::invalid_argument("axis out of range");
+    const Eigen::Index n = in.shape[axis];
+    if (n != first.cols() || n != second.cols())
+        throw std::invalid_argument("expected " + std::to_string(first.cols()) + " samples along axis " +
+                                    std::to_string(axis) + ", got " + std::to_string(n));
+    Eigen::Index before = 1, after = 1;
+    for (int i = 0; i < axis; ++i) before *= in.shape[i];
+    for (int i = axis + 1; i < ndim; ++i) after *= in.shape[i];
+    const Eigen::Index J = first.jet_count();
+    if (before == 0 || after == 0) return;
+    if (after == 1) {
+        const LinesView g{jets, 1, J, before};
+        Op::apply_pair(first, second, {in.data, 1, n, before}, {out1, 1, n, before}, {out2, 1, n, before},
+                       jets ? &g : nullptr);
+        return;
+    }
+    if (before == 1) {
+        const LinesView g{jets, after, 1, after};
+        Op::apply_pair(first, second, {in.data, after, 1, after}, {out1, after, 1, after}, {out2, after, 1, after},
+                       jets ? &g : nullptr);
+        return;
+    }
+    const Index volume = before * n * after;
+    constexpr Index parallel_threshold = 32768;
+    const Index slabs_per_block = std::min(before, first.block_size() / after);
+    if (slabs_per_block > 1 && !jets && first.line_ == second.line_ && !first.jets_only_ && !second.jets_only_ &&
+        !first.modes_real_.size() && !second.modes_real_.size()) {
+        const Index num_groups = (before + slabs_per_block - 1) / slabs_per_block;
+        auto run_groups = [&](Index g0, Index g1) {
+            Op::Workspace workspace;
+            for (Index gi = g0; gi < g1; ++gi) {
+                const Index s_first = gi * slabs_per_block;
+                const Index slabs = std::min(before - s_first, slabs_per_block);
+                workspace.x.resize(n, slabs * after);
+                for (Index s = 0; s < slabs; ++s) {
+                    const double* src = in.data + (s_first + s) * n * after;
+                    workspace.x.middleCols(s * after, after) = Eigen::Map<const Op::Block>(src, n, after);
+                }
+                Op::compute_pair(first, second, workspace.x, workspace.y, workspace.y2, nullptr, workspace);
+                for (Index s = 0; s < slabs; ++s) {
+                    Eigen::Map<Op::Block>(out1 + (s_first + s) * n * after, n, after) = workspace.y.middleCols(s * after, after);
+                    Eigen::Map<Op::Block>(out2 + (s_first + s) * n * after, n, after) = workspace.y2.middleCols(s * after, after);
+                }
+            }
+        };
+        if (volume >= parallel_threshold && num_groups > 1) detail::parallel_for(num_groups, run_groups);
+        else run_groups(0, num_groups);
+        return;
+    }
+    auto run_slabs = [&](Index l0, Index l1) {
+        Op::Workspace workspace;
+        for (Eigen::Index l = l0; l < l1; ++l) {
+            const LinesView g{jets ? jets + l * J * after : nullptr, after, 1, after};
+            Op::apply_pair_with_workspace(first, second, {in.data + l * n * after, after, 1, after},
+                                          {out1 + l * n * after, after, 1, after},
+                                          {out2 + l * n * after, after, 1, after}, jets ? &g : nullptr, workspace);
+        }
+    };
+    if (volume >= parallel_threshold && before > 1) detail::parallel_for(before, run_slabs);
+    else run_slabs(0, before);
+}
+
+std::pair<Field, Field> apply_along_pair(const Op& first, const Op& second, const FieldView& in,
+                                         int axis, const double* jets) {
+    if (axis < 0 || axis >= static_cast<int>(in.shape.size())) throw std::invalid_argument("axis out of range");
+    const size_t n_elems = static_cast<size_t>(element_count(in.shape));
+    Field out1{in.shape, std::vector<double>(n_elems)};
+    Field out2{in.shape, std::vector<double>(n_elems)};
+    apply_along_pair(first, second, in, out1.data.data(), out2.data.data(), axis, jets);
+    return {std::move(out1), std::move(out2)};
 }
 
 struct Grid::Cache {
@@ -248,13 +342,25 @@ Field Grid::partial(const FieldView& f, const std::vector<int>& orders) const {
     return differentiate(*this, f, orders);
 }
 
+void Grid::laplacian_into(const FieldView& f, std::span<double> output) const {
+    check_field(*this, f);
+    const auto count = element_count(f.shape);
+    if (output.size() != static_cast<size_t>(count)) throw std::invalid_argument("wrong output size");
+    if (count == 0) return;
+    if (!f.data) throw std::invalid_argument("missing field samples");
+    const std::less<const double*> less;
+    if (less(f.data, output.data() + output.size()) && less(output.data(), f.data + output.size()))
+        throw std::invalid_argument("laplacian_into does not allow overlapping input and output");
+    for (int axis = 0; axis < dimension(); ++axis)
+        apply_along(derivative(axis, 2), f, output.data(), axis, nullptr, axis != 0);
+}
+
 Field Grid::laplacian(const FieldView& f) const {
     check_field(*this, f);
     Field out;
     out.shape = f.shape;
     out.data.resize(static_cast<size_t>(element_count(f.shape)));
-    for (int axis = 0; axis < dimension(); ++axis)
-        apply_along(derivative(axis, 2), f, out.data.data(), axis, nullptr, axis != 0);
+    laplacian_into(f, out.data);
     return out;
 }
 
@@ -266,37 +372,12 @@ const GalerkinLine& Grid::galerkin(int axis) const {
 namespace {
 
 // Applies the Galerkin second derivative W along `axis` of a C-ordered field
-// into `out` (that axis of length N - 2), assigning or accumulating. Lines are
-// gathered 128 at a time; the kernel's (N, b) result is read at rows 1..N-2.
+// into `out` (that axis of length N - 2), assigning or accumulating.
 void second_derivative_into(const GalerkinLine& g, const FieldView& in, int axis, double* out, bool accumulate) {
-    using Rows = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
-    using Stride = Eigen::OuterStride<>;
-    constexpr Index block = 128;
-    const Index n = in.shape[axis];
     Index before = 1, after = 1;
     for (int i = 0; i < axis; ++i) before *= in.shape[i];
     for (size_t i = axis + 1; i < in.shape.size(); ++i) after *= in.shape[i];
-    Matrix u, y;
-    if (after == 1) {  // contiguous lines, n apart
-        for (Index l0 = 0; l0 < before; l0 += block) {
-            const Index b = std::min(block, before - l0);
-            u = Eigen::Map<const Matrix>(in.data + l0 * n, n, b);
-            g.second_derivative_into(u, y);
-            Eigen::Map<Matrix> dest(out + l0 * (n - 2), n - 2, b);
-            if (accumulate) dest += y.middleRows(1, n - 2);
-            else dest = y.middleRows(1, n - 2);
-        }
-        return;
-    }
-    for (Index l = 0; l < before; ++l)  // interleaved lines within each slab
-        for (Index t0 = 0; t0 < after; t0 += block) {
-            const Index b = std::min(block, after - t0);
-            u = Eigen::Map<const Rows, 0, Stride>(in.data + l * n * after + t0, n, b, Stride(after));
-            g.second_derivative_into(u, y);
-            Eigen::Map<Rows, 0, Stride> dest(out + l * (n - 2) * after + t0, n - 2, b, Stride(after));
-            if (accumulate) dest += y.middleRows(1, n - 2);
-            else dest = y.middleRows(1, n - 2);
-        }
+    g.apply_second_derivative(in.data, before, after, out, accumulate);
 }
 
 // E along `axis`: out_i = in_{i+1} + e(i, 0) in_0 + e(i, 1) in_{N-1}, one fused
@@ -312,31 +393,39 @@ Field extend_along(const FieldView& in, int axis, const Matrix& e) {
     out.data.resize(static_cast<size_t>(element_count(out.shape)));
     const double* e0 = e.col(0).data();
     const double* e1 = e.col(1).data();
-    for (Index l = 0; l < before; ++l) {
-        const double* src = in.data + l * n * after;
-        double* dst = out.data.data() + l * (n - 2) * after;
-        if (after == 1) {
-            const double first = src[0], last = src[n - 1];
-            for (Index i = 0; i < n - 2; ++i) dst[i] = src[i + 1] + e0[i] * first + e1[i] * last;
-            continue;
+    auto run_slabs = [&](Index l0, Index l1) {
+        for (Index l = l0; l < l1; ++l) {
+            const double* src = in.data + l * n * after;
+            double* dst = out.data.data() + l * (n - 2) * after;
+            if (after == 1) {
+                const double first = src[0], last = src[n - 1];
+                for (Index i = 0; i < n - 2; ++i) dst[i] = src[i + 1] + e0[i] * first + e1[i] * last;
+                continue;
+            }
+            const double* first = src;
+            const double* last = src + (n - 1) * after;
+            for (Index i = 0; i < n - 2; ++i) {
+                const double a = e0[i], b = e1[i];
+                const double* row = src + (i + 1) * after;
+                double* o = dst + i * after;
+                for (Index t = 0; t < after; ++t) o[t] = row[t] + a * first[t] + b * last[t];
+            }
         }
-        const double* first = src;
-        const double* last = src + (n - 1) * after;
-        for (Index i = 0; i < n - 2; ++i) {
-            const double a = e0[i], b = e1[i];
-            const double* row = src + (i + 1) * after;
-            double* o = dst + i * after;
-            for (Index t = 0; t < after; ++t) o[t] = row[t] + a * first[t] + b * last[t];
-        }
-    }
+    };
+    const Index volume = before * n * after;
+    if (volume >= 65536 && before > 1) detail::parallel_for(before, run_slabs);
+    else run_slabs(0, before);
     return out;
 }
 
 }  // namespace
 
-Field Grid::weak_laplacian(const FieldView& f, const FieldView* wall_values) const {
+void Grid::weak_laplacian_into(const FieldView& f, std::span<double> output, const FieldView* wall_values) const {
     check_field(*this, f);
+    const auto count = element_count(f.shape);
+    if (output.size() != static_cast<size_t>(count)) throw std::invalid_argument("wrong output size");
     if (wall_values && wall_values->shape != f.shape) throw std::invalid_argument("wall_values must have the field's shape");
+    if (count == 0) return;
     const int dim = dimension();
     for (int a = 0; a < dim; ++a) galerkin(a);  // build outside the loops
     auto E = [&](const FieldView& v, int a) { return extend_along(v, a, galerkin(a).wall_extension()); };
@@ -354,16 +443,12 @@ Field Grid::weak_laplacian(const FieldView& f, const FieldView* wall_values) con
             if (b != a) extended = E(extended ? extended->view() : f, b);
         second_derivative_into(galerkin(a), extended ? extended->view() : f, a, interior->data.data(), a != 0);
     }
-    // Interior runs: for every interior index of the leading spatial axes, the
-    // last spatial axis's interior (times the batch size) is contiguous in both
-    // the full field and the interior block.
-    const Index batch = element_count(f.shape) / element_count(shape());
+    const Index batch = count / element_count(shape());
     auto for_interior_runs = [&](auto&& fn) {
         const Index run = (f.shape[dim - 1] - 2) * batch;
-        std::vector<Index> idx(dim > 1 ? dim - 1 : 0, 1);  // interior indices of axes 0..dim-2
-        Index count = 1;
-        for (int a = 0; a + 1 < dim; ++a) count *= f.shape[a] - 2;
-        for (Index c = 0; c < count; ++c) {
+        Index runs = 1;
+        for (int a = 0; a + 1 < dim; ++a) runs *= f.shape[a] - 2;
+        for (Index c = 0; c < runs; ++c) {
             Index full = 0, inner = 0, rem = c;
             for (int a = dim - 2; a >= 0; --a) {
                 const Index i = rem % (f.shape[a] - 2) + 1;
@@ -373,27 +458,33 @@ Field Grid::weak_laplacian(const FieldView& f, const FieldView* wall_values) con
                 full += i * fs;
                 inner += (i - 1) * is;
             }
-            fn(full + batch, inner, run);  // + batch: skip the last axis's first wall
+            fn(full + batch, inner, run);
         }
     };
-    Field out;
-    out.shape = f.shape;
     if (wall_values) {
-        // Mass coupling to the walls' values of the result (interior zeroed).
-        out.data.assign(wall_values->data, wall_values->data + element_count(f.shape));
+        if (output.data() != wall_values->data)
+            std::copy_n(wall_values->data, count, output.data());
         Field walls;
         walls.shape = f.shape;
-        walls.data = out.data;
+        walls.data.assign(output.begin(), output.end());
         for_interior_runs([&](Index full, Index, Index run) { std::fill_n(walls.data.begin() + full, run, 0.0); });
         Field coupling = E(walls.view(), 0);
         for (int b = 1; b < dim; ++b) coupling = E(coupling.view(), b);
         for (size_t i = 0; i < coupling.data.size(); ++i) interior->data[i] -= coupling.data[i];
     } else {
-        out.data.assign(static_cast<size_t>(element_count(f.shape)), 0.0);
+        std::fill(output.begin(), output.end(), 0.0);
     }
     for_interior_runs([&](Index full, Index inner, Index run) {
-        std::copy_n(interior->data.begin() + inner, run, out.data.begin() + full);
+        std::copy_n(interior->data.begin() + inner, run, output.data() + full);
     });
+}
+
+Field Grid::weak_laplacian(const FieldView& f, const FieldView* wall_values) const {
+    check_field(*this, f);
+    Field out;
+    out.shape = f.shape;
+    out.data.resize(static_cast<size_t>(element_count(f.shape)));
+    weak_laplacian_into(f, out.data, wall_values);
     return out;
 }
 

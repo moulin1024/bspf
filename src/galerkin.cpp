@@ -17,6 +17,7 @@
 
 #include "bspf/bspline.hpp"
 #include "line_data.hpp"
+#include "parallel.hpp"
 
 namespace bspf {
 
@@ -71,6 +72,25 @@ void gemm(const Matrix& A, const Matrix& B, Matrix& C, double beta) {
 #endif
 }
 
+using RowBlock = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
+using ComplexRowBlock = Eigen::Matrix<std::complex<double>, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
+
+void row_gemm(const RowBlock& A, const RowBlock& B, double* c_data, Index ldc, double beta) {
+#ifdef BSPF_HAVE_CBLAS
+    if (A.rows() && B.cols() && A.cols())
+        cblas_dgemm(101, 111, 111, static_cast<int>(A.rows()), static_cast<int>(B.cols()), static_cast<int>(A.cols()), 1.0,
+                    A.data(), static_cast<int>(A.cols()), B.data(), static_cast<int>(B.cols()), beta, c_data,
+                    static_cast<int>(ldc));
+    else if (beta == 0.0) {
+        for (Index i = 0; i < A.rows(); ++i) std::fill_n(c_data + i * ldc, B.cols(), 0.0);
+    }
+#else
+    Eigen::Map<RowBlock, 0, Eigen::OuterStride<>> C(c_data, A.rows(), B.cols(), Eigen::OuterStride<>(ldc));
+    if (beta == 0.0) C.noalias() = A * B;
+    else C.noalias() += A * B;
+#endif
+}
+
 cd i_power(double w, int k) {
     cd value(1.0, 0.0);
     for (int i = 0; i < k; ++i) value *= cd(0.0, w);
@@ -90,6 +110,7 @@ void gauss_legendre(int q, Vector& nodes, Vector& weights) {
 
 struct GalerkinLine::Data {
     Line line;
+    std::shared_ptr<const detail::LineData> line_data;
     Index n = 0, nb = 0, q = 0, p = 0;
     double dx = 0.0;
     detail::FFT real_fft;
@@ -112,10 +133,18 @@ struct GalerkinLine::Data {
     Matrix extension_walls;    // M_II^{-1} M_IB (N - 2, 2): E u = u_I + this * u_B
     Vector periodic_multiplier;  // -w^2 / N on the half spectrum
     Matrix basis_second;       // B'' at the grid (N, n_basis)
+    detail::Banded basis_second_banded;
     Matrix P, Qt;              // W - (D_strong)_I ~ P Qt, (N - 2, s) and (s, N)
+    RowBlock P_row, Qt_row;    // row-major copies for zero-alloc block kernel
     double amplification = 0;  // max |F|: rough samples' rounding is amplified by this
 
-    explicit Data(const Line& l) : line(l), real_fft(l.size()) {}
+    struct Workspace {
+        RowBlock x, y, diff, g, projected, c, z;
+        ComplexRowBlock spectrum;
+    };
+
+    explicit Data(const Line& l, std::shared_ptr<const detail::LineData> ld)
+        : line(l), line_data(std::move(ld)), real_fft(l.size()) {}
 
     // c = F u: the constrained fit with estimated jets, kept as separate factors.
     Matrix fit(const Matrix& u) const {
@@ -285,22 +314,127 @@ struct GalerkinLine::Data {
         return t + fit_transpose(a);
     }
 
-    // Applied form: W u = (D_strong u)_I + P (Q^T u), the low-rank P Q^T compressing
-    // W - (D_strong)_I. The strong operator is accurate on smooth non-periodic
-    // fields, so the correction only carries the small Galerkin-collocation
-    // difference (a periodic base would have to cancel O(N^2) wrap Gibbs values).
+    // Applied form on row-major block x (n, b), reusing x for the residual and
+    // inverse FFT output, and keeping all temporaries in `ws` (zero heap allocs).
+    void second_derivative_block(RowBlock& x, RowBlock& y, Workspace& ws) const {
+        const detail::LineData& ld = *line_data;
+        const Index b = x.cols();
+        if (P_row.cols()) {
+            ws.z.resize(Qt_row.rows(), b);
+            row_gemm(Qt_row, x, ws.z.data(), b, 0.0);
+        }
+        if (q) {
+            ws.g.resize(2 * q, b);
+            ws.g.row(0) = x.row(0);
+            ws.g.row(q) = x.row(n - 1);
+            if (q > 1) {
+                ws.diff = x.topRows(p).rowwise() - x.row(0);
+                ws.g.middleRows(1, q - 1).noalias() = ld.blocks.left.bottomRows(q - 1) * ws.diff;
+                ws.diff = x.bottomRows(p).rowwise() - x.row(n - 1);
+                ws.g.bottomRows(q - 1).noalias() = ld.blocks.right.bottomRows(q - 1) * ws.diff;
+            }
+        }
+        ws.projected.resize(nb, b);
+        ld.projection.apply(x.data(), ws.projected.data(), b, 1.0, false);
+        ws.c.noalias() = ld.fit_inverse * ws.projected;
+        if (q) ws.c.noalias() += ld.fit_jets * ws.g;
+
+        y.resize(n, b);
+        basis_second_banded.apply(ws.c.data(), y.data(), b, 1.0, false);
+        ld.basis_banded.apply(ws.c.data(), x.data(), b, -1.0, true);
+        ws.spectrum.resize(n / 2 + 1, b);
+        ld.fft->forward(x.data(), ws.spectrum.data(), b, true);
+        ws.spectrum = periodic_multiplier.asDiagonal() * ws.spectrum;
+        ld.fft->backward(ws.spectrum.data(), x.data(), b, true);
+        y += x;
+        if (P_row.cols()) row_gemm(P_row, ws.z, y.data() + b, b, 1.0);
+    }
+
+    Index block_size() const {
+        Index block = 8;
+        while (block < 128 && 2 * block * n <= 8192) block *= 2;
+        return block;
+    }
+
+    // Applied form: W u = (D_strong u)_I + P (Q^T u), using the banded zero-alloc kernel.
     void second_derivative_into(const Matrix& u, Matrix& y) const {
-        strong_into(u, y);
-        if (!P.cols()) return;
-        Matrix z;
-        gemm(Qt, u, z, 0.0);
-#ifdef BSPF_HAVE_CBLAS
-        cblas_dgemm(102, 111, 111, static_cast<int>(n - 2), static_cast<int>(u.cols()), static_cast<int>(P.cols()), 1.0,
-                    P.data(), static_cast<int>(n - 2), z.data(), static_cast<int>(z.rows()), 1.0, y.data() + 1,
-                    static_cast<int>(n));
-#else
-        y.middleRows(1, n - 2).noalias() += P * z;
-#endif
+        const Index m = u.cols();
+        y.resize(n, m);
+        if (m == 0) return;
+        Workspace ws;
+        const Index block = block_size();
+        for (Index l0 = 0; l0 < m; l0 += block) {
+            const Index b = std::min(block, m - l0);
+            ws.x = u.middleCols(l0, b);
+            second_derivative_block(ws.x, ws.y, ws);
+            y.middleCols(l0, b) = ws.y;
+        }
+    }
+
+    void apply_second_derivative(const double* in, Index before, Index after, double* out, bool accumulate) const {
+        if (before == 0 || after == 0) return;
+        using Stride = Eigen::OuterStride<>;
+        const Index block = block_size();
+        const Index volume = before * n * after;
+        constexpr Index parallel_threshold = 32768;
+
+        auto run_contiguous_range = [&](Index b0, Index b1) {
+            Workspace ws;
+            for (Index bi = b0; bi < b1; ++bi) {
+                const Index l0 = bi * block;
+                const Index b = std::min(block, before - l0);
+                ws.x = Eigen::Map<const Matrix>(in + l0 * n, n, b);
+                second_derivative_block(ws.x, ws.y, ws);
+                Eigen::Map<Matrix> dest(out + l0 * (n - 2), n - 2, b);
+                if (accumulate) dest += ws.y.middleRows(1, n - 2);
+                else dest = ws.y.middleRows(1, n - 2);
+            }
+        };
+
+        if (after == 1) {
+            const Index num_blocks = (before + block - 1) / block;
+            if (volume >= parallel_threshold && num_blocks > 1) detail::parallel_for(num_blocks, run_contiguous_range);
+            else run_contiguous_range(0, num_blocks);
+            return;
+        }
+
+        auto run_single_slab_blocks = [&](Index slab, Index b0, Index b1) {
+            Workspace ws;
+            for (Index bi = b0; bi < b1; ++bi) {
+                const Index t0 = bi * block;
+                const Index b = std::min(block, after - t0);
+                ws.x = Eigen::Map<const RowBlock, 0, Stride>(in + slab * n * after + t0, n, b, Stride(after));
+                second_derivative_block(ws.x, ws.y, ws);
+                Eigen::Map<RowBlock, 0, Stride> dest(out + slab * (n - 2) * after + t0, n - 2, b, Stride(after));
+                if (accumulate) dest += ws.y.middleRows(1, n - 2);
+                else dest = ws.y.middleRows(1, n - 2);
+            }
+        };
+
+        if (before == 1) {
+            const Index num_blocks = (after + block - 1) / block;
+            if (volume >= parallel_threshold && num_blocks > 1)
+                detail::parallel_for(num_blocks, [&](Index b0, Index b1) { run_single_slab_blocks(0, b0, b1); });
+            else run_single_slab_blocks(0, 0, num_blocks);
+            return;
+        }
+
+        auto run_slabs = [&](Index s0, Index s1) {
+            Workspace ws;
+            for (Index l = s0; l < s1; ++l) {
+                for (Index t0 = 0; t0 < after; t0 += block) {
+                    const Index b = std::min(block, after - t0);
+                    ws.x = Eigen::Map<const RowBlock, 0, Stride>(in + l * n * after + t0, n, b, Stride(after));
+                    second_derivative_block(ws.x, ws.y, ws);
+                    Eigen::Map<RowBlock, 0, Stride> dest(out + l * (n - 2) * after + t0, n - 2, b, Stride(after));
+                    if (accumulate) dest += ws.y.middleRows(1, n - 2);
+                    else dest = ws.y.middleRows(1, n - 2);
+                }
+            }
+        };
+
+        if (volume >= parallel_threshold && before > 1) detail::parallel_for(before, run_slabs);
+        else run_slabs(0, before);
     }
 
     Matrix second_derivative(const Matrix& u) const {
@@ -318,7 +452,7 @@ struct GalerkinLine::Data {
 };
 
 GalerkinLine::GalerkinLine(const Line& line, const GalerkinOptions& options) {
-    auto d = std::make_shared<Data>(line);
+    auto d = std::make_shared<Data>(line, line.d_);
     const Index n = line.size(), degree = line.degree();
     if (n < 4) throw std::invalid_argument("the Galerkin line needs at least 4 points");
     if (options.quadrature_order < 4) throw std::invalid_argument("quadrature_order must be at least 4");
@@ -492,6 +626,7 @@ GalerkinLine::GalerkinLine(const Line& line, const GalerkinOptions& options) {
         d->periodic_multiplier(j) = -w * w / static_cast<double>(n);
     }
     d->basis_second = basis_matrix(t, line.x(), static_cast<int>(degree), 2);
+    d->basis_second_banded = *detail::Banded::from(d->basis_second, degree + 1);
     const double scale = std::pow(M_PI / d->dx, 2);
     auto L = [&](const Matrix& x) {
         Matrix strong;
@@ -525,6 +660,8 @@ GalerkinLine::GalerkinLine(const Line& line, const GalerkinOptions& options) {
         if (keep < sigma.size() || probes == ni) {
             d->P = Q * svd.matrixU().leftCols(keep) * sigma.head(keep).asDiagonal();
             d->Qt = svd.matrixV().leftCols(keep).transpose();
+            d->P_row = d->P;
+            d->Qt_row = d->Qt;
             break;
         }
     }
@@ -574,6 +711,11 @@ Matrix GalerkinLine::second_derivative(const MatrixRef& u) const {
 void GalerkinLine::second_derivative_into(const Matrix& u, Matrix& y) const {
     if (u.rows() != d_->n) throw std::invalid_argument("expected " + std::to_string(d_->n) + " samples per column");
     d_->second_derivative_into(u, y);
+}
+
+void GalerkinLine::apply_second_derivative(const double* in, Index before, Index after,
+                                           double* out, bool accumulate) const {
+    d_->apply_second_derivative(in, before, after, out, accumulate);
 }
 
 const Matrix& GalerkinLine::wall_extension() const { return d_->extension_walls; }

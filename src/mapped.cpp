@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "bspf/bspline.hpp"
+#include "parallel.hpp"
 
 namespace bspf {
 
@@ -383,26 +384,92 @@ Field MappedGrid2D::partial(const FieldView& f, int order_x, int order_y) const 
         const Field lower = order_x > 0 ? partial(f, order_x - 1, order_y) : partial(f, order_x, order_y - 1);
         return partial(lower.view(), order_x > 0 ? 1 : 0, order_x > 0 ? 0 : 1);
     }
-    const Field f_s = reference_.partial(f, {1, 0}), f_e = reference_.partial(f, {0, 1});
-    if (order == 1) return chain_rule(order_x, order_y, f_s, f_e);
-    const Field f_ss = reference_.partial(f, {2, 0}), f_ee = reference_.partial(f, {0, 2});
-    // Reuse f_s instead of recomputing d/dxi f inside reference_.partial(f, {1, 1}).
+    if (order == 1) {
+        const Field f_s = reference_.partial(f, {1, 0}), f_e = reference_.partial(f, {0, 1});
+        return chain_rule(order_x, order_y, f_s, f_e);
+    }
+    auto [f_s, f_ss] = apply_along_pair(reference_.derivative(0, 1), reference_.derivative(0, 2), f, 0);
+    auto [f_e, f_ee] = apply_along_pair(reference_.derivative(1, 1), reference_.derivative(1, 2), f, 1);
     const Field f_se = reference_.partial(f_s.view(), {0, 1});
     return chain_rule(order_x, order_y, f_s, f_e, &f_ss, &f_se, &f_ee);
 }
 
+void MappedGrid2D::gradient_into(const FieldView& f, std::span<double> out_x, std::span<double> out_y) const {
+    check_field(f);
+    const auto count = element_count(f.shape);
+    if (out_x.size() != static_cast<size_t>(count) || out_y.size() != static_cast<size_t>(count))
+        throw std::invalid_argument("wrong output size");
+    if (count == 0) return;
+    const Field f_s = reference_.partial(f, {1, 0}), f_e = reference_.partial(f, {0, 1});
+    const Index batch = count / (n_xi_ * n_eta_);
+    const double* ps = f_s.data.data();
+    const double* pe = f_e.data.data();
+    double* ox = out_x.data();
+    double* oy = out_y.data();
+    auto run = [&](Index i0, Index i1) {
+        for (Index i = i0; i < i1; ++i)
+            for (Index j = 0; j < n_eta_; ++j) {
+                const double a = xi_x_(i, j), b = xi_y_(i, j), c = eta_x_(i, j), d = eta_y_(i, j);
+                const size_t base = static_cast<size_t>((i * n_eta_ + j) * batch);
+                for (Index k = 0; k < batch; ++k) {
+                    const double vs = ps[base + k], ve = pe[base + k];
+                    ox[base + k] = a * vs + c * ve;
+                    oy[base + k] = b * vs + d * ve;
+                }
+            }
+    };
+    if (count >= 65536 && n_xi_ > 1) detail::parallel_for(n_xi_, run);
+    else run(0, n_xi_);
+}
+
 std::pair<Field, Field> MappedGrid2D::gradient(const FieldView& f) const {
     check_field(f);
-    const Field f_s = reference_.partial(f, {1, 0}), f_e = reference_.partial(f, {0, 1});
-    return chain_rule_gradient(f_s, f_e);
+    const size_t count = static_cast<size_t>(element_count(f.shape));
+    Field fx{f.shape, std::vector<double>(count)};
+    Field fy{f.shape, std::vector<double>(count)};
+    gradient_into(f, fx.data, fy.data);
+    return {std::move(fx), std::move(fy)};
+}
+
+void MappedGrid2D::laplacian_into(const FieldView& f, std::span<double> output) const {
+    check_field(f);
+    const auto count = element_count(f.shape);
+    if (output.size() != static_cast<size_t>(count)) throw std::invalid_argument("wrong output size");
+    if (count == 0) return;
+    auto [f_s, f_ss] = apply_along_pair(reference_.derivative(0, 1), reference_.derivative(0, 2), f, 0);
+    auto [f_e, f_ee] = apply_along_pair(reference_.derivative(1, 1), reference_.derivative(1, 2), f, 1);
+    const Field f_se = reference_.partial(f_s.view(), {0, 1});
+    const Index batch = count / (n_xi_ * n_eta_);
+    const double* ps = f_s.data.data();
+    const double* pe = f_e.data.data();
+    const double* pss = f_ss.data.data();
+    const double* pse = f_se.data.data();
+    const double* pee = f_ee.data.data();
+    double* dst = output.data();
+    auto run = [&](Index i0, Index i1) {
+        for (Index i = i0; i < i1; ++i)
+            for (Index j = 0; j < n_eta_; ++j) {
+                const double a = xi_x_(i, j), b = xi_y_(i, j), c = eta_x_(i, j), d = eta_y_(i, j);
+                const double c_ss = a * a + b * b;
+                const double c_se = 2.0 * (a * c + b * d);
+                const double c_ee = c * c + d * d;
+                const double c_s = xi_xx_(i, j) + xi_yy_(i, j);
+                const double c_e = eta_xx_(i, j) + eta_yy_(i, j);
+                const size_t base = static_cast<size_t>((i * n_eta_ + j) * batch);
+                for (Index k = 0; k < batch; ++k)
+                    dst[base + k] = c_ss * pss[base + k] + c_se * pse[base + k] + c_ee * pee[base + k] +
+                                    c_s * ps[base + k] + c_e * pe[base + k];
+            }
+    };
+    if (count >= 65536 && n_xi_ > 1) detail::parallel_for(n_xi_, run);
+    else run(0, n_xi_);
 }
 
 Field MappedGrid2D::laplacian(const FieldView& f) const {
     check_field(f);
-    const Field f_s = reference_.partial(f, {1, 0}), f_e = reference_.partial(f, {0, 1});
-    const Field f_ss = reference_.partial(f, {2, 0}), f_ee = reference_.partial(f, {0, 2});
-    const Field f_se = reference_.partial(f_s.view(), {0, 1});
-    return chain_rule_laplacian(f_s, f_e, f_ss, f_se, f_ee);
+    Field out{f.shape, std::vector<double>(static_cast<size_t>(element_count(f.shape)))};
+    laplacian_into(f, out.data);
+    return out;
 }
 
 std::pair<Field, Field> MappedGrid2D::chain_rule_gradient(const Field& f_s, const Field& f_e) const {

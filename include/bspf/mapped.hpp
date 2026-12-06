@@ -115,8 +115,10 @@ public:
     Field partial(const FieldView& f, int order_x, int order_y) const;
     // Physical gradient {df/dx, df/dy}, sharing one pair of reference first partials.
     std::pair<Field, Field> gradient(const FieldView& f) const;
-    // Physical Laplacian f_xx + f_yy, computing the 5 reference partials once.
+    void gradient_into(const FieldView& f, std::span<double> out_x, std::span<double> out_y) const;
+    // Physical Laplacian f_xx + f_yy, computing the 5 reference partials via fused pairs.
     Field laplacian(const FieldView& f) const;
+    void laplacian_into(const FieldView& f, std::span<double> output) const;
     // Physical derivative of order_x + order_y <= 2 from given reference partials
     // (f_xi, f_eta and, for order 2, f_xixi, f_xieta, f_etaeta).
     Field chain_rule(int order_x, int order_y, const Field& f_xi, const Field& f_eta, const Field* f_xixi = nullptr,

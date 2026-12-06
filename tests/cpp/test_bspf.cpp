@@ -5,6 +5,8 @@
 #include <functional>
 #include <stdexcept>
 #include <string>
+#include <thread>
+#include <vector>
 
 #include "bspf/bspline.hpp"
 #include "bspf/grid.hpp"
@@ -275,6 +277,119 @@ int main() {
             check(l_diff < 1e-12, "MultiPatch2D::laplacian matches partial" + tag, l_diff);
             check(l_err < 1e-5, "MultiPatch2D::laplacian analytic accuracy" + tag, l_err);
         }
+    }
+
+    // P1: fused apply_along_pair, _into zero-alloc APIs, banded Galerkin, parallel & thread-safety.
+    {
+        const Vector gx = Vector::LinSpaced(48, 0.0, 2.0);
+        const Vector gy = Vector::LinSpaced(44, 0.0, 2.0);
+        const Vector gz = Vector::LinSpaced(40, 0.0, 2.0);
+        const bspf::Grid g3({bspf::Line(gx), bspf::Line(gy), bspf::Line(gz)});
+        const size_t n_tot = 48 * 44 * 40;  // 84,480 > parallel threshold (32,768)
+        bspf::Field f3{{48, 44, 40}, std::vector<double>(n_tot)};
+        for (int i = 0; i < 48; ++i)
+            for (int j = 0; j < 44; ++j)
+                for (int k = 0; k < 40; ++k)
+                    f3.data[(i * 44 + j) * 40 + k] = std::sin(1.5 * gx(i)) * std::cos(1.2 * gy(j)) * std::exp(0.2 * gz(k));
+
+        // apply_along_pair on all 3 axes (covers before==1, middle slabs, after==1).
+        double pair_err = 0.0;
+        for (int axis = 0; axis < 3; ++axis) {
+            auto [p1, p2] = bspf::apply_along_pair(g3.derivative(axis, 1), g3.derivative(axis, 2), f3.view(), axis);
+            std::vector<int> o1(3, 0), o2(3, 0);
+            o1[axis] = 1;
+            o2[axis] = 2;
+            const bspf::Field r1 = g3.partial(f3.view(), o1);
+            const bspf::Field r2 = g3.partial(f3.view(), o2);
+            for (size_t idx = 0; idx < n_tot; ++idx) {
+                pair_err = std::max(pair_err, std::abs(p1.data[idx] - r1.data[idx]));
+                pair_err = std::max(pair_err, std::abs(p2.data[idx] - r2.data[idx]));
+            }
+        }
+        check(pair_err < 1e-12, "3D parallel apply_along_pair matches partial (all axes)", pair_err);
+
+        // laplacian_into & overlap rejection
+        std::vector<double> lap_buf(n_tot);
+        g3.laplacian_into(f3.view(), lap_buf);
+        const bspf::Field lap_ref = g3.laplacian(f3.view());
+        double lap_into_err = 0.0;
+        for (size_t idx = 0; idx < n_tot; ++idx) lap_into_err = std::max(lap_into_err, std::abs(lap_buf[idx] - lap_ref.data[idx]));
+        check(lap_into_err == 0.0, "Grid::laplacian_into matches laplacian", lap_into_err);
+        bool overlap_rejected = false;
+        try { g3.laplacian_into(f3.view(), f3.data); }
+        catch (const std::invalid_argument&) { overlap_rejected = true; }
+        check(overlap_rejected, "Grid::laplacian_into rejects overlapping buffer", 0.0);
+
+        // Banded GalerkinLine exactness + 3D parallel weak_laplacian_into
+        const bspf::GalerkinLine& gal0 = g3.galerkin(0);
+        const Matrix u1d = Matrix::Random(48, 9);
+        const double gal_err = max_abs(gal0.second_derivative(u1d) - gal0.exact_second_derivative(u1d));
+        check(gal_err < 1e-9, "banded GalerkinLine matches exact_second_derivative", gal_err);
+
+        std::vector<double> wlap_buf(n_tot);
+        g3.weak_laplacian_into(f3.view(), wlap_buf);
+        const bspf::Field wlap_ref = g3.weak_laplacian(f3.view());
+        double wlap_into_err = 0.0;
+        for (size_t idx = 0; idx < n_tot; ++idx) wlap_into_err = std::max(wlap_into_err, std::abs(wlap_buf[idx] - wlap_ref.data[idx]));
+        check(wlap_into_err == 0.0, "Grid::weak_laplacian_into matches weak_laplacian", wlap_into_err);
+
+        // Analytic check on 3D parallel weak_laplacian (homogeneous Dirichlet sin*sin*sin).
+        bspf::Field f_sin{{48, 44, 40}, std::vector<double>(n_tot)};
+        for (int i = 0; i < 48; ++i)
+            for (int j = 0; j < 44; ++j)
+                for (int k = 0; k < 40; ++k)
+                    f_sin.data[(i * 44 + j) * 40 + k] =
+                        std::sin(0.5 * M_PI * gx(i)) * std::sin(0.5 * M_PI * gy(j)) * std::sin(0.5 * M_PI * gz(k));
+        g3.weak_laplacian_into(f_sin.view(), wlap_buf);
+        double w_ana_err = 0.0;
+        for (int i = 1; i < 47; ++i)
+            for (int j = 1; j < 43; ++j)
+                for (int k = 1; k < 39; ++k) {
+                    const size_t idx = (i * 44 + j) * 40 + k;
+                    const double exact_w = -3.0 * (0.25 * M_PI * M_PI) * f_sin.data[idx];
+                    w_ana_err = std::max(w_ana_err, std::abs(wlap_buf[idx] - exact_w));
+                }
+        check(w_ana_err < 1e-6, "3D parallel weak_laplacian_into analytic accuracy", w_ana_err);
+
+        // MappedGrid2D _into APIs
+        Matrix b_p(2, 2), r_p(2, 2), t_p(2, 2), l_p(2, 2);
+        b_p << 0.0, 0.0, 1.0, 0.0;
+        r_p << 1.0, 0.0, 1.0, 1.0;
+        t_p << 0.0, 1.0, 1.0, 1.0;
+        l_p << 0.0, 0.0, 0.0, 1.0;
+        const bspf::MappedGrid2D mg_into(bspf::SplineCurve(b_p, 1), bspf::SplineCurve(r_p, 1),
+                                         bspf::SplineCurve(t_p, 1), bspf::SplineCurve(l_p, 1), 33, 33);
+        bspf::Field f2{{33, 33}, std::vector<double>(33 * 33)};
+        for (int i = 0; i < 33; ++i)
+            for (int j = 0; j < 33; ++j) f2.data[i * 33 + j] = std::sin(2.0 * mg_into.x()(i, j)) * std::cos(1.5 * mg_into.y()(i, j));
+        std::vector<double> gx_buf(33 * 33), gy_buf(33 * 33), ml_buf(33 * 33);
+        mg_into.gradient_into(f2.view(), gx_buf, gy_buf);
+        mg_into.laplacian_into(f2.view(), ml_buf);
+        const auto [mg_gx, mg_gy] = mg_into.gradient(f2.view());
+        const bspf::Field mg_ml = mg_into.laplacian(f2.view());
+        double mg_into_err = 0.0;
+        for (size_t idx = 0; idx < f2.data.size(); ++idx)
+            mg_into_err = std::max({mg_into_err, std::abs(gx_buf[idx] - mg_gx.data[idx]),
+                                    std::abs(gy_buf[idx] - mg_gy.data[idx]), std::abs(ml_buf[idx] - mg_ml.data[idx])});
+        check(mg_into_err == 0.0, "MappedGrid2D::gradient_into/laplacian_into exact", mg_into_err);
+
+        // Concurrent caller thread-safety check on shared Grid / FFT cache / thread pool.
+        std::vector<std::thread> threads;
+        std::vector<double> thread_errs(4, 0.0);
+        for (int tid = 0; tid < 4; ++tid) {
+            threads.emplace_back([&, tid] {
+                std::vector<double> buf(n_tot);
+                for (int rep = 0; rep < 3; ++rep) {
+                    g3.laplacian_into(f3.view(), buf);
+                    for (size_t idx = 0; idx < n_tot; ++idx)
+                        thread_errs[tid] = std::max(thread_errs[tid], std::abs(buf[idx] - lap_ref.data[idx]));
+                }
+            });
+        }
+        for (auto& th : threads) th.join();
+        double max_thread_err = 0.0;
+        for (double e : thread_errs) max_thread_err = std::max(max_thread_err, e);
+        check(max_thread_err == 0.0, "concurrent multi-caller thread safety (4 threads)", max_thread_err);
     }
 
     std::printf("%d failure(s)\n", failures);
