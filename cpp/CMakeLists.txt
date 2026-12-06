@@ -126,6 +126,7 @@ if(BSPF_BUILD_SEM)
   add_library(bspf_sem STATIC
     src/sem/axis.cpp
     src/sem/patch.cpp
+    src/sem/mesh.cpp
     src/sem/solver.cpp
     src/sem/curved_poisson.cpp
     src/sem/multi_element.cpp
@@ -183,6 +184,7 @@ if(BSPF_TESTS)
   if(TARGET bspf_sem)
     bspf_add_unit_test(test_sem_axis tests/sem/test_sem_axis.cpp bspf::sem sem)
     bspf_add_unit_test(test_sem_patch tests/sem/test_sem_patch.cpp bspf::sem sem)
+    bspf_add_unit_test(test_sem_mesh tests/sem/test_sem_mesh.cpp bspf::sem sem)
     bspf_add_unit_test(test_sem_box_solver tests/sem/test_sem_box_solver.cpp bspf::sem sem)
     bspf_add_unit_test(test_sem_curved_poisson tests/sem/test_sem_curved_poisson.cpp bspf::sem sem)
     bspf_add_unit_test(test_sem_multi_element tests/sem/test_sem_multi_element.cpp bspf::sem sem)

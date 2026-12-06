@@ -9,15 +9,9 @@
 #include <memory>
 #include <vector>
 
-#include "bspf/sem/patch.hpp"
+#include "bspf/sem/mesh.hpp"
 
 namespace bspf::sem {
-
-struct Element {
-    Map2D map;
-    // Global node IDs ids[i * n + j] for (s_i, t_j). Share IDs on conforming edges and corners.
-    Eigen::VectorXi ids;
-};
 
 struct ElementLoad {
     // Source samples at the load quadrature tensor grid (q_load x q_load). Empty means zero.
