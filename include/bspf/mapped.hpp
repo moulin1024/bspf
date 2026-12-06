@@ -113,14 +113,22 @@ public:
 
     // d^{order_x}/dx^{order_x} d^{order_y}/dy^{order_y} f in physical coordinates.
     Field partial(const FieldView& f, int order_x, int order_y) const;
+    // Physical gradient {df/dx, df/dy}, sharing one pair of reference first partials.
+    std::pair<Field, Field> gradient(const FieldView& f) const;
+    // Physical Laplacian f_xx + f_yy, computing the 5 reference partials once.
+    Field laplacian(const FieldView& f) const;
     // Physical derivative of order_x + order_y <= 2 from given reference partials
     // (f_xi, f_eta and, for order 2, f_xixi, f_xieta, f_etaeta).
     Field chain_rule(int order_x, int order_y, const Field& f_xi, const Field& f_eta, const Field* f_xixi = nullptr,
                      const Field* f_xieta = nullptr, const Field* f_etaeta = nullptr) const;
+    // Fused gradient {df/dx, df/dy} from given reference first partials.
+    std::pair<Field, Field> chain_rule_gradient(const Field& f_xi, const Field& f_eta) const;
+    // Fused Laplacian f_xx + f_yy from given reference partials.
+    Field chain_rule_laplacian(const Field& f_xi, const Field& f_eta, const Field& f_xixi,
+                               const Field& f_xieta, const Field& f_etaeta) const;
 
 private:
-    // Sum of coefficient(i, j) * term over the nodes and batch.
-    Field combine(const std::vector<std::pair<const Matrix*, const Field*>>& terms) const;
+    void check_field(const FieldView& f) const;
 
     Eigen::Index n_xi_ = 0, n_eta_ = 0;
     LineOptions options_;

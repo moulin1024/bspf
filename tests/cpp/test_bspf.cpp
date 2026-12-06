@@ -6,7 +6,10 @@
 #include <stdexcept>
 #include <string>
 
+#include "bspf/bspline.hpp"
 #include "bspf/grid.hpp"
+#include "bspf/mapped.hpp"
+#include "bspf/multipatch.hpp"
 
 using bspf::Matrix;
 using bspf::Vector;
@@ -132,6 +135,146 @@ int main() {
         o.constraint_order = 0;
         const Matrix none = bspf::Line(Vector::LinSpaced(31, 0.0, 1.0), o).jets()(Matrix::Ones(31, 3));
         check(none.rows() == 0 && none.cols() == 3, "jets of a q = 0 line are (0, m)", 0.0);
+    }
+
+    // Variable-row-width Banded: clustered and endpoint-scaled knots, multi-line batches.
+    {
+        const Vector xc = Vector::LinSpaced(129, a, b);
+        const Matrix u = sample(xc, f);
+        Matrix u_batch(xc.size(), 11);
+        for (int c = 0; c < 11; ++c) u_batch.col(c) = (c + 1) * u.col(0);
+
+        bspf::LineOptions oc;
+        oc.clustering = 2.0;
+        const bspf::Line lc(xc, oc);
+        const bspf::Op d1c = lc.derivative(1);
+        check(max_abs(d1c.matrix() * u_batch - d1c(u_batch)) < 1e-10,
+              "variable-width Banded matches matrix (clustering=2)",
+              max_abs(d1c.matrix() * u_batch - d1c(u_batch)));
+        check(max_abs(d1c(u) - sample(xc, df)) < 1e-5,
+              "clustered line first derivative accurate",
+              max_abs(d1c(u) - sample(xc, df)));
+
+        bspf::LineOptions oe;
+        oe.knots = bspf::endpoint_scaled_knots(a, b, 7, 32, 0.02);
+        const bspf::Line le(xc, oe);
+        const bspf::Op d2e = le.derivative(2);
+        check(max_abs(d2e.matrix() * u_batch - d2e(u_batch)) < 1e-9,
+              "variable-width Banded matches matrix (endpoint knots)",
+              max_abs(d2e.matrix() * u_batch - d2e(u_batch)));
+    }
+
+    // MappedGrid2D: native fused gradient & laplacian (scalar and batched).
+    {
+        Matrix b_pts(4, 2), r_pts(4, 2), t_pts(4, 2), l_pts(4, 2);
+        b_pts << 0.0, 0.0,  0.33, 0.08,  0.66, -0.05,  1.0, 0.0;
+        r_pts << 1.0, 0.0,  1.06, 0.33,  0.95, 0.66,   1.0, 1.0;
+        t_pts << 0.0, 1.0,  0.33, 1.05,  0.66, 0.94,   1.0, 1.0;
+        l_pts << 0.0, 0.0, -0.04, 0.33,  0.05, 0.66,   0.0, 1.0;
+        const bspf::MappedGrid2D mg(bspf::SplineCurve(b_pts), bspf::SplineCurve(r_pts),
+                                    bspf::SplineCurve(t_pts), bspf::SplineCurve(l_pts), 41, 39);
+        const int bdim = 2;
+        bspf::Field mf{{41, 39, bdim}, std::vector<double>(41 * 39 * bdim)};
+        for (int i = 0; i < 41; ++i)
+            for (int j = 0; j < 39; ++j) {
+                const double xv = mg.x()(i, j), yv = mg.y()(i, j);
+                const double val = std::sin(2.0 * xv) * std::cos(1.5 * yv);
+                for (int c = 0; c < bdim; ++c) mf.data[(i * 39 + j) * bdim + c] = (c + 1) * val;
+            }
+        const auto [gx, gy] = mg.gradient(mf.view());
+        const bspf::Field px = mg.partial(mf.view(), 1, 0);
+        const bspf::Field py = mg.partial(mf.view(), 0, 1);
+        const bspf::Field mlap = mg.laplacian(mf.view());
+        const bspf::Field pxx = mg.partial(mf.view(), 2, 0);
+        const bspf::Field pyy = mg.partial(mf.view(), 0, 2);
+
+        double g_diff = 0.0, l_diff = 0.0, l_err = 0.0;
+        for (size_t idx = 0; idx < mf.data.size(); ++idx) {
+            g_diff = std::max({g_diff, std::abs(gx.data[idx] - px.data[idx]), std::abs(gy.data[idx] - py.data[idx])});
+            l_diff = std::max(l_diff, std::abs(mlap.data[idx] - (pxx.data[idx] + pyy.data[idx])));
+        }
+        for (int i = 0; i < 41; ++i)
+            for (int j = 0; j < 39; ++j) {
+                const double exact_l = -(4.0 + 2.25) * std::sin(2.0 * mg.x()(i, j)) * std::cos(1.5 * mg.y()(i, j));
+                for (int c = 0; c < bdim; ++c)
+                    l_err = std::max(l_err, std::abs(mlap.data[(i * 39 + j) * bdim + c] - (c + 1) * exact_l));
+            }
+        check(g_diff < 1e-13, "MappedGrid2D::gradient matches partial(1,0)/(0,1)", g_diff);
+        check(l_diff < 1e-12, "MappedGrid2D::laplacian matches partial(2,0)+(0,2)", l_diff);
+        check(l_err < 1e-5, "MappedGrid2D::laplacian analytic accuracy", l_err);
+    }
+
+    // MultiPatch2D: 2x2 patches with interfaces along both axes (overlap=0 and overlap=8).
+    {
+        auto rect = [](double x0, double x1, double y0, double y1, int n) {
+            Matrix b_c(2, 2), r_c(2, 2), t_c(2, 2), l_c(2, 2);
+            b_c << x0, y0, x1, y0;
+            r_c << x1, y0, x1, y1;
+            t_c << x0, y1, x1, y1;
+            l_c << x0, y0, x0, y1;
+            return bspf::MappedGrid2D(bspf::SplineCurve(b_c, 1), bspf::SplineCurve(r_c, 1),
+                                      bspf::SplineCurve(t_c, 1), bspf::SplineCurve(l_c, 1), n, n);
+        };
+        const std::vector<bspf::PatchInterface> links = {
+            {{0, 0, 1}, {1, 0, 0}, false},
+            {{2, 0, 1}, {3, 0, 0}, false},
+            {{0, 1, 1}, {2, 1, 0}, false},
+            {{1, 1, 1}, {3, 1, 0}, false},
+        };
+        for (int ov : {0, 8}) {
+            const int n = 37;
+            std::vector<bspf::MappedGrid2D> patches = {
+                rect(0.0, 1.0, 0.0, 1.0, n),
+                rect(1.0, 2.0, 0.0, 1.0, n),
+                rect(0.0, 1.0, 1.0, 2.0, n),
+                rect(1.0, 2.0, 1.0, 2.0, n),
+            };
+            const bspf::MultiPatch2D mp(std::move(patches), links, 1e-10, ov, 12);
+            std::vector<bspf::Field> fields(4);
+            std::vector<bspf::FieldView> views;
+            for (int p = 0; p < 4; ++p) {
+                fields[p].shape = {n, n};
+                fields[p].data.resize(static_cast<size_t>(n * n));
+                const auto& g = mp.patch(p);
+                for (int i = 0; i < n; ++i)
+                    for (int j = 0; j < n; ++j)
+                        fields[p].data[static_cast<size_t>(i * n + j)] = std::sin(1.5 * g.x()(i, j)) * std::cos(1.2 * g.y()(i, j));
+                views.push_back(fields[p].view());
+            }
+            const auto [gx, gy] = mp.gradient(views);
+            const auto px = mp.partial(views, 1, 0);
+            const auto py = mp.partial(views, 0, 1);
+            const auto mlap = mp.laplacian(views);
+            const auto pxx = mp.partial(views, 2, 0, false);
+            const auto pyy = mp.partial(views, 0, 2, false);
+            std::vector<bspf::Field> psum(4);
+            std::vector<bspf::FieldView> psum_v;
+            for (int p = 0; p < 4; ++p) {
+                psum[p].shape = pxx[p].shape;
+                psum[p].data.resize(pxx[p].data.size());
+                for (size_t i = 0; i < psum[p].data.size(); ++i) psum[p].data[i] = pxx[p].data[i] + pyy[p].data[i];
+                psum_v.push_back(psum[p].view());
+            }
+            const auto ref_lap = mp.average_shared(psum_v);
+
+            double g_diff = 0.0, l_diff = 0.0, l_err = 0.0;
+            for (int p = 0; p < 4; ++p) {
+                const auto& g = mp.patch(p);
+                for (int i = 0; i < n; ++i)
+                    for (int j = 0; j < n; ++j) {
+                        const size_t idx = static_cast<size_t>(i * n + j);
+                        g_diff = std::max({g_diff, std::abs(gx[p].data[idx] - px[p].data[idx]),
+                                           std::abs(gy[p].data[idx] - py[p].data[idx])});
+                        l_diff = std::max(l_diff, std::abs(mlap[p].data[idx] - ref_lap[p].data[idx]));
+                        const double exact_l = -(2.25 + 1.44) * std::sin(1.5 * g.x()(i, j)) * std::cos(1.2 * g.y()(i, j));
+                        l_err = std::max(l_err, std::abs(mlap[p].data[idx] - exact_l));
+                    }
+            }
+            const std::string tag = " (overlap=" + std::to_string(ov) + ")";
+            check(g_diff < 1e-13, "MultiPatch2D::gradient matches partial" + tag, g_diff);
+            check(l_diff < 1e-12, "MultiPatch2D::laplacian matches partial" + tag, l_diff);
+            check(l_err < 1e-5, "MultiPatch2D::laplacian analytic accuracy" + tag, l_err);
+        }
     }
 
     std::printf("%d failure(s)\n", failures);

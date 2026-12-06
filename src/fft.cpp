@@ -74,23 +74,32 @@ Matrix FFT::backward(ComplexMatrix spectrum) const {
 std::optional<Banded> Banded::from(const Matrix& a, Eigen::Index max_width) {
     Banded band;
     band.rows = a.rows();
-    std::vector<Eigen::Index> first(a.rows(), 0), last(a.rows(), -1);
+    band.start.resize(static_cast<size_t>(a.rows()), 0);
+    band.offset.resize(static_cast<size_t>(a.rows() + 1), 0);
+    std::vector<Eigen::Index> len(static_cast<size_t>(a.rows()), 0);
+    Eigen::Index total = 0;
     for (Eigen::Index i = 0; i < a.rows(); ++i) {
+        Eigen::Index first = 0, last = -1;
         for (Eigen::Index j = 0; j < a.cols(); ++j)
             if (a(i, j) != 0.0) {
-                if (last[i] < 0) first[i] = j;
-                last[i] = j;
+                if (last < 0) first = j;
+                last = j;
             }
-        band.width = std::max(band.width, last[i] - first[i] + 1);
+        const Eigen::Index w = last >= 0 ? (last - first + 1) : 0;
+        if (w > max_width) return std::nullopt;
+        band.max_width = std::max(band.max_width, w);
+        band.start[static_cast<size_t>(i)] = first;
+        len[static_cast<size_t>(i)] = w;
+        band.offset[static_cast<size_t>(i)] = total;
+        total += w;
     }
-    if (band.width > max_width) return std::nullopt;
-    band.width = std::max<Eigen::Index>(band.width, 1);
-    band.start.resize(a.rows());
-    band.values.assign(static_cast<size_t>(a.rows() * band.width), 0.0);
+    band.offset[static_cast<size_t>(a.rows())] = total;
+    band.values.resize(static_cast<size_t>(total));
     for (Eigen::Index i = 0; i < a.rows(); ++i) {
-        const Eigen::Index s = std::min(first[i], a.cols() - band.width);
-        band.start[i] = s;
-        for (Eigen::Index k = 0; k < band.width; ++k) band.values[i * band.width + k] = a(i, s + k);
+        const Eigen::Index s = band.start[static_cast<size_t>(i)];
+        const Eigen::Index w = len[static_cast<size_t>(i)];
+        const Eigen::Index off = band.offset[static_cast<size_t>(i)];
+        for (Eigen::Index k = 0; k < w; ++k) band.values[static_cast<size_t>(off + k)] = a(i, s + k);
     }
     return band;
 }
@@ -98,10 +107,16 @@ std::optional<Banded> Banded::from(const Matrix& a, Eigen::Index max_width) {
 void Banded::apply(const double* x, double* y, Eigen::Index b, double alpha, bool accumulate) const {
     if (b == 1) {  // one line: a short dot product per row
         for (Eigen::Index i = 0; i < rows; ++i) {
-            const double* v = values.data() + i * width;
-            const double* xr = x + start[i];
+            const Eigen::Index off = offset[static_cast<size_t>(i)];
+            const Eigen::Index len = offset[static_cast<size_t>(i + 1)] - off;
+            if (len == 0) {
+                if (!accumulate) y[i] = 0.0;
+                continue;
+            }
+            const double* v = values.data() + off;
+            const double* xr = x + start[static_cast<size_t>(i)];
             double sum = 0.0;
-            for (Eigen::Index k = 0; k < width; ++k) sum += v[k] * xr[k];
+            for (Eigen::Index k = 0; k < len; ++k) sum += v[k] * xr[k];
             y[i] = accumulate ? y[i] + alpha * sum : alpha * sum;
         }
         return;
@@ -110,13 +125,19 @@ void Banded::apply(const double* x, double* y, Eigen::Index b, double alpha, boo
     // over chunks of 8 lines (one load per input value and FMA).
     constexpr Eigen::Index chunk = 8;
     for (Eigen::Index i = 0; i < rows; ++i) {
-        const double* v = values.data() + i * width;
-        const double* base = x + start[i] * b;
+        const Eigen::Index off = offset[static_cast<size_t>(i)];
+        const Eigen::Index len = offset[static_cast<size_t>(i + 1)] - off;
         double* yr = y + i * b;
+        if (len == 0) {
+            if (!accumulate) std::fill_n(yr, b, 0.0);
+            continue;
+        }
+        const double* v = values.data() + off;
+        const double* base = x + start[static_cast<size_t>(i)] * b;
         Eigen::Index l = 0;
         for (; l + chunk <= b; l += chunk) {
             double acc[chunk] = {};
-            for (Eigen::Index k = 0; k < width; ++k) {
+            for (Eigen::Index k = 0; k < len; ++k) {
                 const double a = v[k];
                 const double* xr = base + k * b + l;
                 for (Eigen::Index j = 0; j < chunk; ++j) acc[j] += a * xr[j];
@@ -125,7 +146,7 @@ void Banded::apply(const double* x, double* y, Eigen::Index b, double alpha, boo
         }
         for (; l < b; ++l) {
             double sum = 0.0;
-            for (Eigen::Index k = 0; k < width; ++k) sum += v[k] * base[k * b + l];
+            for (Eigen::Index k = 0; k < len; ++k) sum += v[k] * base[k * b + l];
             yr[l] = accumulate ? yr[l] + alpha * sum : alpha * sum;
         }
     }

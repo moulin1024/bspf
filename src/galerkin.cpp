@@ -514,7 +514,11 @@ GalerkinLine::GalerkinLine(const Line& line, const GalerkinOptions& options) {
         for (int iteration = 0; iteration < 2; ++iteration) Y = L(orth(Lt(orth(Y))));
         const Matrix Q = orth(Y);                         // (ni, k)
         const Matrix B = Lt(Q).transpose();               // (k, n) = Q^T L
+#if EIGEN_VERSION_AT_LEAST(5, 0, 0)
         Eigen::BDCSVD<Matrix, Eigen::ComputeThinU | Eigen::ComputeThinV> svd(B);
+#else
+        Eigen::BDCSVD<Matrix> svd(B, Eigen::ComputeThinU | Eigen::ComputeThinV);
+#endif
         const Vector& sigma = svd.singularValues();
         Index keep = 0;
         while (keep < sigma.size() && sigma(keep) > std::max(options.operator_tolerance, noise) * scale) ++keep;

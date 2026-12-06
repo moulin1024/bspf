@@ -364,24 +364,13 @@ void MappedGrid2D::map(double xi, double eta, double X[2], double Xs[2], double 
     }
 }
 
-Field MappedGrid2D::combine(const std::vector<std::pair<const Matrix*, const Field*>>& terms) const {
-    Field out;
-    out.shape = terms.front().second->shape;
-    out.data.assign(terms.front().second->data.size(), 0.0);
-    const Index batch = element_count(out.shape) / (n_xi_ * n_eta_);
-    for (const auto& [coefficient, field] : terms)
-        for (Index i = 0; i < n_xi_; ++i)
-            for (Index j = 0; j < n_eta_; ++j) {
-                const double c = (*coefficient)(i, j);
-                const size_t base = static_cast<size_t>((i * n_eta_ + j) * batch);
-                for (Index k = 0; k < batch; ++k) out.data[base + k] += c * field->data[base + k];
-            }
-    return out;
+void MappedGrid2D::check_field(const FieldView& f) const {
+    if (f.shape.size() < 2 || f.shape[0] != n_xi_ || f.shape[1] != n_eta_)
+        throw std::invalid_argument("expected leading shape (" + std::to_string(n_xi_) + ", " + std::to_string(n_eta_) + ")");
 }
 
 Field MappedGrid2D::partial(const FieldView& f, int order_x, int order_y) const {
-    if (f.shape.size() < 2 || f.shape[0] != n_xi_ || f.shape[1] != n_eta_)
-        throw std::invalid_argument("expected leading shape (" + std::to_string(n_xi_) + ", " + std::to_string(n_eta_) + ")");
+    check_field(f);
     if (order_x < 0 || order_y < 0) throw std::invalid_argument("derivative orders must be nonnegative");
     const int order = order_x + order_y;
     if (order == 0) {
@@ -397,32 +386,132 @@ Field MappedGrid2D::partial(const FieldView& f, int order_x, int order_y) const 
     const Field f_s = reference_.partial(f, {1, 0}), f_e = reference_.partial(f, {0, 1});
     if (order == 1) return chain_rule(order_x, order_y, f_s, f_e);
     const Field f_ss = reference_.partial(f, {2, 0}), f_ee = reference_.partial(f, {0, 2});
-    const Field f_se = reference_.partial(f, {1, 1});
+    // Reuse f_s instead of recomputing d/dxi f inside reference_.partial(f, {1, 1}).
+    const Field f_se = reference_.partial(f_s.view(), {0, 1});
     return chain_rule(order_x, order_y, f_s, f_e, &f_ss, &f_se, &f_ee);
+}
+
+std::pair<Field, Field> MappedGrid2D::gradient(const FieldView& f) const {
+    check_field(f);
+    const Field f_s = reference_.partial(f, {1, 0}), f_e = reference_.partial(f, {0, 1});
+    return chain_rule_gradient(f_s, f_e);
+}
+
+Field MappedGrid2D::laplacian(const FieldView& f) const {
+    check_field(f);
+    const Field f_s = reference_.partial(f, {1, 0}), f_e = reference_.partial(f, {0, 1});
+    const Field f_ss = reference_.partial(f, {2, 0}), f_ee = reference_.partial(f, {0, 2});
+    const Field f_se = reference_.partial(f_s.view(), {0, 1});
+    return chain_rule_laplacian(f_s, f_e, f_ss, f_se, f_ee);
+}
+
+std::pair<Field, Field> MappedGrid2D::chain_rule_gradient(const Field& f_s, const Field& f_e) const {
+    Field fx{f_s.shape, std::vector<double>(f_s.data.size())};
+    Field fy{f_s.shape, std::vector<double>(f_s.data.size())};
+    const Index batch = element_count(f_s.shape) / (n_xi_ * n_eta_);
+    const double* ps = f_s.data.data();
+    const double* pe = f_e.data.data();
+    double* ox = fx.data.data();
+    double* oy = fy.data.data();
+    for (Index i = 0; i < n_xi_; ++i)
+        for (Index j = 0; j < n_eta_; ++j) {
+            const double a = xi_x_(i, j), b = xi_y_(i, j), c = eta_x_(i, j), d = eta_y_(i, j);
+            const size_t base = static_cast<size_t>((i * n_eta_ + j) * batch);
+            for (Index k = 0; k < batch; ++k) {
+                const double vs = ps[base + k], ve = pe[base + k];
+                ox[base + k] = a * vs + c * ve;
+                oy[base + k] = b * vs + d * ve;
+            }
+        }
+    return {std::move(fx), std::move(fy)};
+}
+
+Field MappedGrid2D::chain_rule_laplacian(const Field& f_s, const Field& f_e, const Field& f_ss,
+                                         const Field& f_se, const Field& f_ee) const {
+    Field out{f_s.shape, std::vector<double>(f_s.data.size())};
+    const Index batch = element_count(f_s.shape) / (n_xi_ * n_eta_);
+    const double* ps = f_s.data.data();
+    const double* pe = f_e.data.data();
+    const double* pss = f_ss.data.data();
+    const double* pse = f_se.data.data();
+    const double* pee = f_ee.data.data();
+    double* dst = out.data.data();
+    for (Index i = 0; i < n_xi_; ++i)
+        for (Index j = 0; j < n_eta_; ++j) {
+            const double a = xi_x_(i, j), b = xi_y_(i, j), c = eta_x_(i, j), d = eta_y_(i, j);
+            const double c_ss = a * a + b * b;
+            const double c_se = 2.0 * (a * c + b * d);
+            const double c_ee = c * c + d * d;
+            const double c_s = xi_xx_(i, j) + xi_yy_(i, j);
+            const double c_e = eta_xx_(i, j) + eta_yy_(i, j);
+            const size_t base = static_cast<size_t>((i * n_eta_ + j) * batch);
+            for (Index k = 0; k < batch; ++k)
+                dst[base + k] = c_ss * pss[base + k] + c_se * pse[base + k] + c_ee * pee[base + k] +
+                                c_s * ps[base + k] + c_e * pe[base + k];
+        }
+    return out;
 }
 
 Field MappedGrid2D::chain_rule(int order_x, int order_y, const Field& f_s, const Field& f_e, const Field* f_ss_p,
                                const Field* f_se_p, const Field* f_ee_p) const {
     const int order = order_x + order_y;
+    const Index batch = element_count(f_s.shape) / (n_xi_ * n_eta_);
+    Field out{f_s.shape, std::vector<double>(f_s.data.size())};
+    const double* ps = f_s.data.data();
+    const double* pe = f_e.data.data();
+    double* dst = out.data.data();
     if (order == 1) {
-        if (order_x == 1) return combine({{&xi_x_, &f_s}, {&eta_x_, &f_e}});
-        return combine({{&xi_y_, &f_s}, {&eta_y_, &f_e}});
+        const Matrix& c1 = order_x == 1 ? xi_x_ : xi_y_;
+        const Matrix& c2 = order_x == 1 ? eta_x_ : eta_y_;
+        for (Index i = 0; i < n_xi_; ++i)
+            for (Index j = 0; j < n_eta_; ++j) {
+                const double a = c1(i, j), c = c2(i, j);
+                const size_t base = static_cast<size_t>((i * n_eta_ + j) * batch);
+                for (Index k = 0; k < batch; ++k) dst[base + k] = a * ps[base + k] + c * pe[base + k];
+            }
+        return out;
     }
     if (order != 2 || !f_ss_p || !f_se_p || !f_ee_p) throw std::invalid_argument("chain_rule: orders 1 or 2 with the needed partials");
-    const Field &f_ss = *f_ss_p, &f_se = *f_se_p, &f_ee = *f_ee_p;
-    // Quadratic forms of the inverse metrics for the second-order terms.
-    auto product = [&](const Matrix& p, const Matrix& q, double factor) { return Matrix(factor * p.cwiseProduct(q)); };
+    const double* pss = f_ss_p->data.data();
+    const double* pse = f_se_p->data.data();
+    const double* pee = f_ee_p->data.data();
     if (order_x == 2) {
-        const Matrix c_ss = product(xi_x_, xi_x_, 1), c_se = product(xi_x_, eta_x_, 2), c_ee = product(eta_x_, eta_x_, 1);
-        return combine({{&c_ss, &f_ss}, {&c_se, &f_se}, {&c_ee, &f_ee}, {&xi_xx_, &f_s}, {&eta_xx_, &f_e}});
+        for (Index i = 0; i < n_xi_; ++i)
+            for (Index j = 0; j < n_eta_; ++j) {
+                const double a = xi_x_(i, j), c = eta_x_(i, j);
+                const double c_ss = a * a, c_se = 2.0 * a * c, c_ee = c * c;
+                const double c_s = xi_xx_(i, j), c_e = eta_xx_(i, j);
+                const size_t base = static_cast<size_t>((i * n_eta_ + j) * batch);
+                for (Index k = 0; k < batch; ++k)
+                    dst[base + k] = c_ss * pss[base + k] + c_se * pse[base + k] + c_ee * pee[base + k] +
+                                    c_s * ps[base + k] + c_e * pe[base + k];
+            }
+        return out;
     }
     if (order_y == 2) {
-        const Matrix c_ss = product(xi_y_, xi_y_, 1), c_se = product(xi_y_, eta_y_, 2), c_ee = product(eta_y_, eta_y_, 1);
-        return combine({{&c_ss, &f_ss}, {&c_se, &f_se}, {&c_ee, &f_ee}, {&xi_yy_, &f_s}, {&eta_yy_, &f_e}});
+        for (Index i = 0; i < n_xi_; ++i)
+            for (Index j = 0; j < n_eta_; ++j) {
+                const double b = xi_y_(i, j), d = eta_y_(i, j);
+                const double c_ss = b * b, c_se = 2.0 * b * d, c_ee = d * d;
+                const double c_s = xi_yy_(i, j), c_e = eta_yy_(i, j);
+                const size_t base = static_cast<size_t>((i * n_eta_ + j) * batch);
+                for (Index k = 0; k < batch; ++k)
+                    dst[base + k] = c_ss * pss[base + k] + c_se * pse[base + k] + c_ee * pee[base + k] +
+                                    c_s * ps[base + k] + c_e * pe[base + k];
+            }
+        return out;
     }
-    const Matrix c_ss = product(xi_x_, xi_y_, 1), c_ee = product(eta_x_, eta_y_, 1);
-    const Matrix c_se = Matrix(xi_x_.cwiseProduct(eta_y_) + xi_y_.cwiseProduct(eta_x_));
-    return combine({{&c_ss, &f_ss}, {&c_se, &f_se}, {&c_ee, &f_ee}, {&xi_xy_, &f_s}, {&eta_xy_, &f_e}});
+    for (Index i = 0; i < n_xi_; ++i)
+        for (Index j = 0; j < n_eta_; ++j) {
+            const double a = xi_x_(i, j), b = xi_y_(i, j), c = eta_x_(i, j), d = eta_y_(i, j);
+            const double c_ss = a * b, c_se = a * d + b * c, c_ee = c * d;
+            const double c_s = xi_xy_(i, j), c_e = eta_xy_(i, j);
+            const size_t base = static_cast<size_t>((i * n_eta_ + j) * batch);
+            for (Index k = 0; k < batch; ++k)
+                dst[base + k] = c_ss * pss[base + k] + c_se * pse[base + k] + c_ee * pee[base + k] +
+                                c_s * ps[base + k] + c_e * pe[base + k];
+        }
+    return out;
 }
 
 }  // namespace bspf

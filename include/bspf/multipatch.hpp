@@ -76,6 +76,11 @@ public:
     // array (n_xi_p, n_eta_p, *batch) per patch, with shared nodes averaged.
     std::vector<Field> partial(const std::vector<FieldView>& f, int order_x, int order_y,
                                bool average_shared = true) const;
+    // Physical gradient {df/dx, df/dy} per patch, sharing one pass of reference first partials.
+    std::pair<std::vector<Field>, std::vector<Field>> gradient(const std::vector<FieldView>& f,
+                                                               bool average_shared = true) const;
+    // Physical Laplacian f_xx + f_yy per patch, computing reference partials once.
+    std::vector<Field> laplacian(const std::vector<FieldView>& f, bool average_shared = true) const;
     // Replace each shared node's values by the mean over its patches.
     std::vector<Field> average_shared(const std::vector<FieldView>& f) const;
     // Largest difference between the values a shared node takes on different patches.
@@ -109,7 +114,8 @@ private:
     // Reference derivative of patch p's own field along axis, extended by ghosts.
     Field reference_derivative(int p, int axis, int order, const FieldView& own, const std::vector<double>* low,
                                const std::vector<double>* high) const;
-    std::vector<Field> physical(const std::vector<FieldView>& f, int order_x, int order_y) const;
+    std::vector<Field> physical(const std::vector<FieldView>& f, int order_x, int order_y,
+                                bool laplacian_mode = false) const;
     void check(const std::vector<FieldView>& f) const;
     int overlap_ = 0, stencil_ = 12;
     std::vector<std::array<Extension, 2>> extensions_;

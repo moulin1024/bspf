@@ -45,15 +45,17 @@ private:
     mutable std::map<std::pair<Eigen::Index, bool>, std::pair<fftw_plan, fftw_plan>> plans_;  // (r2c, c2r)
 };
 
-// A matrix whose nonzeros in each row lie in `width` consecutive columns
-// (B-spline rows: degree + 1). Products act on row-major blocks of b lines
-// (leading dimension b), so every inner loop is a contiguous axpy over lines.
+// A matrix whose nonzeros in each row lie in a contiguous column window
+// [start[i], start[i] + len[i]) with variable row width len[i] = offset[i+1] - offset[i].
+// Products act on row-major blocks of b lines (leading dimension b), so every
+// inner loop is a contiguous axpy over lines without multiplying padded zeros.
 struct Banded {
-    Eigen::Index rows = 0, width = 0;
-    std::vector<Eigen::Index> start;  // first column of each row's window
-    std::vector<double> values;       // (rows, width), row-major
+    Eigen::Index rows = 0, max_width = 0;
+    std::vector<Eigen::Index> start;   // first nonzero column of each row's window
+    std::vector<Eigen::Index> offset;  // start offset in `values` for each row (size rows + 1)
+    std::vector<double> values;        // packed nonzero spans, row-major
 
-    // The banded form of `a`, or nullopt if some row is wider than max_width.
+    // The banded form of `a`, or nullopt if some row spans more than max_width columns.
     static std::optional<Banded> from(const Matrix& a, Eigen::Index max_width);
     // y (rows, b) = alpha A x (accumulate: y += alpha A x), x (cols, b).
     void apply(const double* x, double* y, Eigen::Index b, double alpha, bool accumulate) const;
