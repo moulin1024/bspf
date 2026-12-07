@@ -42,7 +42,7 @@ def main():
     mask = (time >= 6) & (time <= 26)
 
     fig, ax = plt.subplots(figsize=(6.4, 3.4), layout="constrained")
-    ax.semilogy(time, amplitude, color="#196697", lw=1.25, label="BSPF")
+    ax.semilogy(time, amplitude, color="#196697", lw=1.25, label="OLR")
     ax.semilogy(
         time[::5], np.abs(e_sem[::5] / e_sem[0]),
         "s", ms=3.5, mfc="none", mew=0.8, color="#ab581e", label="SEM",

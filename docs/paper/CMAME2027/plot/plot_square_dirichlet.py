@@ -78,7 +78,7 @@ def main():
             linestyle=style, marker=marker, color=color,
             markersize=4.0, linewidth=1.3,
             markerfacecolor=color if method == "BSPF" else "white",
-            label=method,
+            label="OLR" if method == "BSPF" else method,
         )
     sensitive = [r for r in pressure if r.get("status") == "quadrature sensitive"]
     error.scatter(

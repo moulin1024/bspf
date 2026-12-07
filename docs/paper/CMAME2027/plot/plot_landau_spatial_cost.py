@@ -20,7 +20,7 @@ def main():
     fig, axis = plt.subplots(figsize=(5.1, 3.5), layout="constrained")
     for method, colour, style, label in [
         ("sem", "#a45229", "s--", "SEM"),
-        ("bspf", "#196697", "o-", "BSPF"),
+        ("bspf", "#196697", "o-", "OLR"),
     ]:
         rows = [r for r in results if r["method"] == method]
         axis.semilogy([r["median_seconds"] for r in rows], [r["phase_error"] for r in rows],

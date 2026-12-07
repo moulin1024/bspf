@@ -16,7 +16,7 @@ FIGURES = ROOT / "figures"
 NMAX = 50
 STYLES = [
     ("SEM", "stab", "SEM", "s--", "0.35"),
-    ("BSPF", "stab", "BSPF", "o-", "#196697"),
+    ("BSPF", "stab", "OLR", "o-", "#196697"),
     ("TB", "matched", "General TB", "^:", "#923422"),
     ("tb_rownorm", "stab", "TB, row-normalized endpoint system", "v:", "#c0504d"),
     ("one_pair", "stab", "TB restricted to one harmonic pair", "P-.", "#46824a"),

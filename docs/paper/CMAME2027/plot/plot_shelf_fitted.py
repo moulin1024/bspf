@@ -41,7 +41,7 @@ def main():
                 ]
                 times.append(1000.0 * median(float(r["wall_s"]) for r in group))
                 errors.append(100.0 * median(float(r["relative_flux_error"]) for r in group))
-            ax.plot(times, errors, style, color=color, mfc="none", label=method)
+            ax.plot(times, errors, style, color=color, mfc="none", label="OLR" if method == "BSPF" else method)
         panel_label(ax, letter)
         ax.set_yscale("log")
         ax.yaxis.set_major_locator(FixedLocator(ticks[frame]))

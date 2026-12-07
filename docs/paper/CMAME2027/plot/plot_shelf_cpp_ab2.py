@@ -72,7 +72,7 @@ def plot_mitgcm_rollover():
             ax.grid(which="minor", alpha=0.12)
             panel_label(ax, letter)
             handles = [
-                Line2D([], [], color=bspf_color, ls="-", lw=1.25, label=r"BSPF $385\times 65$"),
+                Line2D([], [], color=bspf_color, ls="-", lw=1.25, label=r"OLR $385\times 65$"),
                 Line2D([], [], color=mcolor, ls="--", lw=1.25, label=mlabel),
             ]
             ax.legend(handles=handles, loc="lower right", handlelength=1.6, fontsize=9.8)

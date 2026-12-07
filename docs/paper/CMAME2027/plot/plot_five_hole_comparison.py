@@ -42,7 +42,7 @@ def main():
             times.append(median(visits))
             q1, _, q3 = quantiles(visits, n=4, method="inclusive")
             ranges.append([times[-1] - q1, q3 - times[-1]])
-        accuracy.semilogy(dofs, errors, style, color=color, mfc="none", label=method)
+        accuracy.semilogy(dofs, errors, style, color=color, mfc="none", label="OLR" if method == "BSPF" else method)
         cost.errorbar(times, errors, xerr=list(zip(*ranges)), fmt=style, color=color,
                       mfc="none", capsize=2, linewidth=1.3)
 

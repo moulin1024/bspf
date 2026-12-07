@@ -29,7 +29,7 @@ def main():
         for method, name, style, color in (
             ("sem", "SEM", "s--", "#a45229"),
             ("tb-single-span", "TB, one harmonic pair", "P-.", "#805b9b"),
-            ("bspf", "BSPF", "o-", "#196697"),
+            ("bspf", "OLR", "o-", "#196697"),
         ):
             rows = [r for r in samples if r["method"] == method]
             x = [

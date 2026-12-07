@@ -17,7 +17,7 @@ FIGURES = ROOT / "figures"
 STYLE = {
     "SEM": ("SEM", "s--", "#a45229"),
     "TB-1pair": ("TB, one harmonic pair", "P-.", "#805b9b"),
-    "BSPF": ("BSPF", "o-", "#196697"),
+    "BSPF": ("OLR", "o-", "#196697"),
 }
 NMAX = 32
 
