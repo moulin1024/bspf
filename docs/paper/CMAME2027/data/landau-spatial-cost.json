@@ -1,0 +1,75 @@
+{
+  "end_time": 26,
+  "time_step": 0.1,
+  "velocity_n": 64,
+  "reference_spatial_n": 24,
+  "protocol": "One warm-up per case, then two passes in opposite orders. BSPF uses T=1.5. Includes spatial and velocity setup, stepping and built-in diagnostics.",
+  "methods": [
+    {
+      "method": "sem",
+      "n": 10,
+      "period": null,
+      "phase_error": 0.010656741146269766,
+      "seconds": [
+        5.4380426249990705,
+        5.374311624997063
+      ],
+      "median_seconds": 5.406177124998067
+    },
+    {
+      "method": "bspf",
+      "n": 10,
+      "period": 1.5,
+      "phase_error": 0.00877033792709238,
+      "seconds": [
+        5.732796374999452,
+        5.144779458001722
+      ],
+      "median_seconds": 5.438787916500587
+    },
+    {
+      "method": "sem",
+      "n": 12,
+      "period": null,
+      "phase_error": 0.0005877889507399052,
+      "seconds": [
+        7.0882131249818485,
+        7.283863584016217
+      ],
+      "median_seconds": 7.186038354499033
+    },
+    {
+      "method": "bspf",
+      "n": 12,
+      "period": 1.5,
+      "phase_error": 0.0001584601679935053,
+      "seconds": [
+        7.268888332997449,
+        8.70190783397993
+      ],
+      "median_seconds": 7.98539808348869
+    },
+    {
+      "method": "sem",
+      "n": 14,
+      "period": null,
+      "phase_error": 2.9707014191398743e-05,
+      "seconds": [
+        10.173964499990689,
+        10.065314458013745
+      ],
+      "median_seconds": 10.119639479002217
+    },
+    {
+      "method": "bspf",
+      "n": 14,
+      "period": 1.5,
+      "phase_error": 1.2031001082082847e-05,
+      "seconds": [
+        10.291952209023293,
+        10.137172749993624
+      ],
+      "median_seconds": 10.214562479508459
+    }
+  ]
+}
