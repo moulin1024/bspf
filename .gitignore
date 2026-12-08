@@ -1,21 +1,20 @@
+# CMake / C++ build artifacts
 /build*/
-__pycache__/
-.pytest_cache/
-*.py[cod]
+/cmake-build-*/
+compile_commands.json
+*.o
+*.a
 *.so
 *.dylib
 *.pyd
+
+# Python caches (for docs/paper/CMAME2027 reproducibility scripts)
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Generated paper figures
+docs/paper/CMAME2027/figures/
+
+# OS / editor noise
 .DS_Store
-*.png
-
-# Local research and downloaded benchmark assets; retained on disk.
-/experimental/*
-/benchmarks/
-/vki_ls89/
-/writing-block.md
-experiments/*
-benchmarks/*
-experimental/*
-
-# Reusable mapping implementation; other local research stays ignored.
-!/experimental/stokes_chebyshev_atlas/
