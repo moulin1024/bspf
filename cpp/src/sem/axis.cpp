@@ -248,6 +248,11 @@ core::Eigen1D ModalAxis::eigen_1d(BoundaryCondition left, BoundaryCondition righ
     if (left == BoundaryCondition::Dirichlet || right == BoundaryCondition::Dirichlet) {
         if (!(eig.eigenvalues().minCoeff() > 0.0))
             throw std::runtime_error("Expected strictly positive Dirichlet stiffness spectrum");
+    } else {
+        const double scale = std::max(1.0, eig.eigenvalues().maxCoeff());
+        if (!(std::abs(eig.eigenvalues()(0)) <= 1e-10 * scale))
+            throw std::runtime_error("Expected zero constant mode in pure-Neumann stiffness spectrum");
+        out.eigenvalues(0) = 0.0;
     }
     out.V = eig.eigenvectors();
     out.V_inv = out.V.transpose();
